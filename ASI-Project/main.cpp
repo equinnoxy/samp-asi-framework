@@ -1,4 +1,3 @@
-
 #include "main.h"
 #include <Windows.h>
 #include <cmath>
@@ -17,7 +16,7 @@ enum DATA_RADAR {
 	packet_id,
 };
 
-float flt = 0.000050f;
+float flt = 0.000001f;
 
 
 void InjectJmp(unsigned long _offset, void* target) {
@@ -91,18 +90,6 @@ void WriteMemory(void* addr, T value) {
 	VirtualProtect(addr, sizeof(T), oldProt, NULL);
 }
 
-void cmd_interface(char *szParams)
-{
-	if (strlen(szParams) < 1)
-	{
-		pSAMP->addMessageToChat(0xFF00FF00, "use raknet /interface [name]");
-		
-		
-		return;
-	}
-
-
-}
 
 void mainThread(void *pvParams)
 {
@@ -118,12 +105,6 @@ void mainThread(void *pvParams)
 		//strcpy(pSAMP->getInfo()->szIP, "127.0.0.1");
 		//pSAMP->getInfo()->ulPort = 7777;
 	
-		/*	
-		*	������ ��� ����� ������ cefclient � �� cefsimple
-			cef/cef_client.exe --url=file:///cef/assets/index.html
-
-		*/
-		//system("start cef/cefsimple.exe --url=file:///cef/assets/index.html");
 	}
 }
 DWORD FindAddress(HMODULE hModule, const char* mem_tofind, size_t strSize) {
@@ -141,36 +122,9 @@ bool OnReceivePacket(Packet* p)
 {
 	if (p->data == nullptr || p->length == 0)
 		return true;
-	if (p->data[0] == 222) // packetId
+	if (p->data[0] == PACKET_ID_CUSTOM) // packetId
 	{
-		BitStream bsRaknetSync{ p->data, p->length, false };
-		bool bInvalid = 0;
-
-		InRaknetGame InRaknetData;
-		unsigned short PlayerID;
-
-		memset(&InRaknetData, 0, sizeof(InRaknetGame));
-
-		bsRaknetSync.IgnoreBits(8);
-
-		bsRaknetSync.Read(InRaknetData.packet_id);
-
-		switch (InRaknetData.packet_id) {
-			case 1: { 
-				
-				pSAMP->addMessageToChat(0xFFFFFFF, "[DEBUG] : RADAR ON");
-				InjectJmp(0x5832F0, &LimitRadarPoint);
-
-				// box radar 
-				WriteMemory<void*>(reinterpret_cast<void*>(0x58585C), &flt);
-
-				break;
-			}
-			case 2: { // limited cars off
-
-			}
-			
-		}
+		//работа с пакетами
 	}
 	return true;
 }
