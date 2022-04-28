@@ -4,3 +4,8 @@ struct RAKNET_CEF_INTERFACE {
 	char BROWSER_URL[150];
 
 };
+
+enum PACKET_ID_CUSTOM_SAMP{
+	PACKET_ID_CUSTOM = 222, 
+
+}
