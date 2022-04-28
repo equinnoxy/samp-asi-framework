@@ -1,0 +1,6 @@
+struct RAKNET_CEF_INTERFACE {
+	int ID_TYPE;
+	int ID_INTERFACE;
+	char BROWSER_URL[150];
+
+};
