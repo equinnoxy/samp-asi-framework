@@ -3,9 +3,11 @@
 	Author: CentiuS
 */
 
-#pragma once
 
-#include "main.h"
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+#include "BitStream.h"
 
 BitStream::BitStream()
 {
@@ -68,7 +70,8 @@ void BitStream::SetNumberOfBitsAllocated(const unsigned int lengthInBits)
 
 BitStream::~BitStream()
 {
-	if (copyData && numberOfBitsAllocated > BITSTREAM_STACK_ALLOCATION_SIZE << 3)
+	// Own the buffer only when it was copied and is not the inline stack buffer.
+	if (copyData && data != (unsigned char*) stackData)
 		free(data);
 }
 
@@ -258,6 +261,8 @@ void BitStream::WriteBits(const unsigned char *input, int numberOfBitsToWrite, c
 
 void BitStream::SetData(unsigned char *input)
 {
+	if (copyData && data != (unsigned char*) stackData)
+		free(data);
 	data = input;
 	copyData = false;
 }
@@ -432,18 +437,28 @@ void BitStream::AddBitsAndReallocate(const int numberOfBitsToWrite)
 	{
 		newNumberOfBitsAllocated = (numberOfBitsToWrite + numberOfBitsUsed) * 2;
 
+		// Never realloc a buffer we do not own (BitStream(data, len, false) / SetData):
+		// take a private copy first. In-place writes that fit are left untouched.
+		AssertCopyData();
+
 		int amountToAllocate = BITS_TO_BYTES(newNumberOfBitsAllocated);
 		if (data == (unsigned char*) stackData)
 		{
 			if (amountToAllocate > BITSTREAM_STACK_ALLOCATION_SIZE)
 			{
-				data = (unsigned char*) malloc(amountToAllocate);
-				memcpy((void *) data, (void *) stackData, BITS_TO_BYTES(numberOfBitsAllocated));
+				unsigned char *newData = (unsigned char*) malloc(amountToAllocate);
+				if (newData == nullptr)
+					abort(); // callers write right after this; nothing safe to fall back to
+				memcpy((void *) newData, (void *) stackData, BITSTREAM_STACK_ALLOCATION_SIZE);
+				data = newData;
 			}
 		}
 		else
 		{
-			data = (unsigned char*) realloc(data, amountToAllocate);
+			unsigned char *newData = (unsigned char*) realloc(data, amountToAllocate);
+			if (newData == nullptr)
+				abort();
+			data = newData;
 		}
 	}
 
@@ -482,6 +497,8 @@ void BitStream::AssertCopyData(void)
 		if (numberOfBitsAllocated > 0)
 		{
 			unsigned char * newdata = (unsigned char*) malloc(BITS_TO_BYTES(numberOfBitsAllocated));
+			if (newdata == nullptr)
+				abort();
 
 			memcpy(newdata, data, BITS_TO_BYTES(numberOfBitsAllocated));
 			data = newdata;

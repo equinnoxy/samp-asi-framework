@@ -3,7 +3,8 @@
 	Author: CentiuS
 */
 
-#include "main.h"
+#include "HookedRakClient.h"
+#include "samp/samp.h"
 
 bool HookedRakClientInterface::RPC(int* uniqueID, BitStream *parameters, PacketPriority priority, PacketReliability reliability, char orderingChannel, bool shiftTimestamp)
 {

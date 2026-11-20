@@ -6,6 +6,10 @@
 #ifndef _D3DRENDER_H
 #define _D3DRENDER_H
 
+#include <Windows.h>
+#include <d3d9.h>
+#include <d3dx9.h>
+
 class	CD3DFont;
 class	CD3DRender;
 
@@ -127,6 +131,7 @@ public:
 		return m_fChrHeight;
 	};
 private:
+	HRESULT					CreateFontTexture ();
 	HRESULT					CreateVertexBuffers ();
 	HRESULT					DeleteVertexBuffers ();
 
@@ -138,6 +143,7 @@ private:
 
 	IDirect3DTexture9		*m_pD3Dtex;
 	IDirect3DVertexBuffer9	*m_pD3Dbuf;
+	IDirect3DDevice9		*m_pDevice;		// device m_pD3Dtex / m_pD3Dbuf were created on
 
 	DWORD					m_maxTriangles;
 
@@ -181,6 +187,7 @@ private:
 	IDirect3DTexture9		*m_texture;
 	int						m_maxVertex;
 	int						m_curVertex;
+	IDirect3DDevice9		*m_pDevice;		// device m_pD3Dbuf was created on
 
 	bool					m_canRender;
 };

@@ -3,6 +3,8 @@
 	Author: CentiuS
 */
 
+#pragma once
+
 #define BITS_TO_BYTES(x) (((x)+7)>>3)
 #define BYTES_TO_BITS(x) ((x)<<3)
 #define BITSTREAM_STACK_ALLOCATION_SIZE 256
@@ -14,6 +16,9 @@ public:
 	BitStream();
 	BitStream(int initialBytesToAllocate);
 	BitStream(unsigned char* _data, unsigned int lengthInBytes, bool _copyData);
+	// A copy would alias data / stackData and double free; use CopyData() instead.
+	BitStream(const BitStream&) = delete;
+	BitStream& operator=(const BitStream&) = delete;
 	~BitStream();
 	void Reset(void);
 	template <class templateType>

@@ -1,25 +1,218 @@
-# SAMP FRAMEWORK C++
+# SAMP ASI Framework (C++)
 
-FRAMEWORK ASI SAMP 
+A small C++ framework for building `.asi` plugins for the GTA: San Andreas multiplayer client **SA:MP**.
+It gives you, out of the box:
 
-## Getting started
+- a hooked **RakNet client**: inspect or drop incoming packets, send packets and RPCs
+- access to **SA:MP internals**: chat, client commands, player/vehicle pools, server info
+- **Direct3D 9** drawing (Present/Reset hook, 2D boxes and a bitmap font with `{RRGGBB}` color codes)
+- **samp.dll offsets for four client versions**, selected at compile time
+- small memory patching helpers
 
-Для начала работы скачайте ZIP архив или скопируйте при помощи git ( git https://gitlab.com/Rv_Team/samp-framework-c.git)
+## Supported SA:MP versions
 
+| Version     | Macro           | Status |
+|-------------|-----------------|--------|
+| 0.3.7-R1    | `SAMP_037_R1`   | default; original target of the framework |
+| 0.3.7-R3-1  | `SAMP_037_R3_1` | offsets + versioned structs |
+| 0.3.7-R5-1  | `SAMP_037_R5_1` | offsets + versioned structs |
+| 0.3.DL-R1   | `SAMP_03DL_R1`  | offsets + versioned structs (no DeathWindow offsets, see below) |
 
+The build targets **one** version at a time. A build for R1 will not work on an R3 client.
+
+## Requirements
+
+- Windows, **Visual Studio 18 (2026)** with the C++ desktop workload (platform toolset `v145`).
+  Older Visual Studio versions should work after retargeting the toolset (right-click the project → *Retarget*), but that is not tested.
+- **DirectX SDK (June 2010)**: the project uses `d3dx9`. The installer sets the `DXSDK_DIR` environment variable, which the project reads.
+- An **ASI loader** in the GTA: SA folder (for example Silent's ASI Loader) to load the plugin.
+
+## Building
+
+1. Pick the SA:MP version in [`SAMP-ASI-Framework/src/samp/samp_version.h`](SAMP-ASI-Framework/src/samp/samp_version.h):
+   ```cpp
+   #define SAMP_VERSION SAMP_037_R1
+   ```
+   or leave the file alone and pass it on the command line (see below).
+2. Open `SAMP-ASI-Framework.sln`, select the `Main | Win32` configuration and build.
+   From a terminal:
+   ```bat
+   msbuild SAMP-ASI-Framework.sln /p:Configuration=Main /p:Platform=Win32
+   msbuild SAMP-ASI-Framework.sln /p:Configuration=Main /p:Platform=Win32 /p:SampVersion=SAMP_037_R3_1
+   ```
+3. The plugin is written to `Main\SAMP-ASI-Framework.asi`. Copy it into your GTA: San Andreas folder next to the ASI loader.
+
+It is a 32-bit (`Win32`) build only, because SA:MP is a 32-bit process.
+
+## Project layout
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/Rv_Team/samp-framework-c.git
-git branch -M main
-git push -uf origin main
+SAMP-ASI-Framework/
+  SAMP-ASI-Framework.vcxproj
+  src/
+    main.cpp / main.h       DllMain and the init thread; main.h includes every module
+    samp/
+      samp_version.h        version switch + samp.dll offsets (SAMP_*_OFFSET, SAMP_FUNC_*)
+      samp_structs.h        SA:MP structures and enums
+      samp.h / samp.cpp     SAMPFramework: the high-level API (pSAMP)
+    net/
+      BitStream.*           RakNet BitStream
+      RakClient.h           RakClient interface, packet/RPC enums
+      HookedRakClient.*     RakClient wrapper installed into SA:MP
+      packets.cpp           OnReceivePacket: your incoming packet handler
+    render/
+      d3dhook.*             Present/Reset hook (pD3DHook): draw here
+      d3drender.*           CD3DRender (boxes, primitives) and CD3DFont
+    core/memory.*           WriteMemory, InjectJmp, FindAddress
+    features/radar.*        optional square-radar patch (not installed by default)
+  tests/selftest.cpp        runtime self-test (see "Testing")
+  vendor/detours/           Microsoft Detours (header + prebuilt lib)
 ```
 
-## Что входит
+## How it works
 
+1. `DllMain` creates the `SAMPFramework` object (`pSAMP`) and starts an init thread. Nothing else runs inside `DllMain`.
+2. The init thread installs the Direct3D hooks (`pD3DHook->install()`), then polls `pSAMP->tryInit()` every 100 ms until `samp.dll` is loaded and has created its network game, chat, input and RakClient objects.
+3. `tryInit()` swaps SA:MP's RakClient pointer for `HookedRakClientInterface`. Every packet SA:MP receives then goes through `OnReceivePacket`.
+4. `pSAMP->isInited` becomes `true`. From then on the SA:MP API is usable.
+
+Put your own startup code at the end of `mainThread` in [`src/main.cpp`](SAMP-ASI-Framework/src/main.cpp), after the `tryInit()` loop.
+
+## Usage
+
+All examples assume `#include "main.h"`. They compile against the current headers for every supported version.
+
+### Chat commands and messages
+
+```cpp
+static void __cdecl CmdHello(char *params)
+{
+	pSAMP->addMessageToChat(D3DCOLOR_XRGB(0, 200, 255), "Hello from the ASI! params: %s", params);
+}
+
+// in mainThread, after the tryInit() loop:
+pSAMP->addClientCommand("hello", CmdHello);   // typing /hello runs CmdHello
 ```
--RakNet и готовое принятие пакетов с игры ( main.cpp )
--Работа с API SAMP ( конечно не полное, но будет идти пополнение )
--Работа c командами ( обработка )
--возможность D3D прорисовки
+
+### Drawing
+
+Add your drawing to `Hooked_Present` in [`src/render/d3dhook.cpp`](SAMP-ASI-Framework/src/render/d3dhook.cpp), before it calls the original `Present`:
+
+```cpp
+if (pD3DHook->bD3DRenderInit)
+{
+	pD3DHook->pRender->D3DBox(10.0f, 300.0f, 220.0f, 24.0f, D3DCOLOR_ARGB(150, 0, 0, 0));
+	pD3DHook->pD3DFont->PrintShadow(15.0f, 304.0f, D3DCOLOR_XRGB(255, 255, 255), "{FFAA00}Hello{FFFFFF} world");
+}
 ```
+
+`pRender` and `pD3DFont` are created and kept valid across device resets by the framework. Always check `bD3DRenderInit` first: it is `false` while the device is lost (for example after alt-tab).
+
+### Players
+
+```cpp
+if (pSAMP->isInited)
+{
+	stPlayerPool *players = pSAMP->getPlayers();
+	for (int id = 0; id < SAMP_MAX_PLAYERS; id++)
+	{
+		stRemotePlayer *player = players->pRemotePlayer[id];
+		if (!players->iIsListed[id] || player == nullptr)
+			continue;
+
+		// MSVC std::string layout: inline buffer for names up to 15 chars, heap pointer otherwise.
+		const char *name = player->iNameAllocated > 15 ? player->pszPlayerName : player->szPlayerName;
+		pSAMP->addMessageToChat(0xFFFFFFFF, "[%d] %s score=%d ping=%d", id, name, player->iScore, player->iPing);
+	}
+}
+```
+
+### Incoming packets
+
+Edit `OnReceivePacket` in [`src/net/packets.cpp`](SAMP-ASI-Framework/src/net/packets.cpp). Return `false` to drop a packet (SA:MP never sees it):
+
+```cpp
+if (p->data[0] == PACKET_ID_CUSTOM)
+{
+	BitStream bs(p->data, p->length, false);   // wraps the packet, no copy
+	bs.IgnoreBits(8);                          // skip the packet id
+	int value = 0;
+	if (bs.Read(value))
+		pSAMP->addMessageToChat(0xFFFFFFFF, "custom packet: %d", value);
+	return false;
+}
+return true;
+```
+
+### Sending
+
+```cpp
+pSAMP->sendChat("hi");
+pSAMP->sendCommand("/help");
+
+BitStream bs;
+bs.Write((BYTE) 1);
+pSAMP->sendRPC(RPC_RequestSpawn, &bs, HIGH_PRIORITY, RELIABLE, 0, false);
+```
+
+Other helpers on `pSAMP`: `dialogResp`, `requestClass`, `sendPic` (pickup), `sendPacket`, `restartGame`, and the getters `getInfo`, `getPlayers`, `getVehicles`, `getChat`, `getInput`, `getRakClientInterface`.
+
+### Raw offsets
+
+[`samp_version.h`](SAMP-ASI-Framework/src/samp/samp_version.h) defines, for the selected version, pointers to SA:MP's global objects (`SAMP_*_OFFSET`) and function addresses (`SAMP_FUNC_*`), all relative to `samp.dll`:
+
+```cpp
+DWORD samp = (DWORD) GetModuleHandleA("samp.dll");
+void *game = *(void **) (samp + SAMP_MISC_INFO_OFFSET);   // CGame*
+if (game)
+	((void(__thiscall *)(void *, int, BOOL)) (samp + SAMP_FUNC_SETCURSORMODE))(game, 3 /* CURSOR_LOCKCAM */, TRUE);
+```
+
+Each define has a comment naming the SAMP-API symbol it comes from. Look up that symbol in [SAMP-API](https://github.com/BlastHackNet/SAMP-API) for the exact signature.
+
+### Memory patches
+
+```cpp
+WriteMemory<BYTE>((void *) address, 0x90);              // write with page protection handled
+InjectJmp(address, (void *) MyFunction);                // JMP to MyFunction
+DWORD found = FindAddress(GetModuleHandleA("samp.dll"), "\x8B\x0D", 2);   // byte pattern search
+```
+
+## Things to watch out for
+
+- **Struct layouts outside the core are R1-only.** `stSAMP`, `stSAMPPools`, `stPlayerPool` and `stRemotePlayer` change with `SAMP_VERSION`. `stChatInfo` and `stInputInfo` are the same in all four versions. Everything else in `samp_structs.h` (local player, remote player data, vehicles, objects, textdraws, …) was mapped for 0.3.7-R1. Check SAMP-API before using those on another version.
+- **No DeathWindow offsets for 0.3.DL.** SAMP-API's DL file for it is a copy of the R5 one, so `SAMP_KILL_INFO_OFFSET` and `SAMP_FUNC_DEATHLIST_ADD` are left undefined for DL. Using them there is a compile error rather than a crash.
+- **Threads.** Draw from `Hooked_Present` and call SA:MP functions from the game thread (`Hooked_Present`, command callbacks, packet handler). The init thread is fine for one-off setup like `addClientCommand`, but avoid long-running loops in it that touch SA:MP state.
+- **Never do work in `DllMain`.** Loading libraries or installing hooks under the loader lock can deadlock the game. Use the init thread.
+- **`BitStream` cannot be copied** (it would double free). Pass it by pointer or reference. A stream that wraps a packet (`BitStream(data, len, false)`) can be edited in place. If you write past its end, it switches to its own copy and the original packet is not changed.
+- **Unloading.** On `FreeLibrary` the framework restores SA:MP's RakClient and removes the D3D hooks. Unloading while the init thread is still waiting for `samp.dll` is not supported. A normal game exit needs nothing.
+- **Drawing happens outside `BeginScene`/`EndScene`**, right before `Present`. All common drivers accept this, but the D3D9 specification does not guarantee it.
+- **Detours license.** `vendor/detours` is Microsoft Research **Detours Express 3.0** (Build 316). It was released under Microsoft's Detours Express license, which is more restrictive than this project's MIT license (it was aimed at non-commercial use). Read that license before you redistribute builds, or replace it with [Detours 4.x](https://github.com/microsoft/Detours) (MIT, same API).
+- **Servers and anti-cheats.** Many servers forbid client modifications. Use this framework responsibly and respect the rules of the servers you play on.
+
+## Testing
+
+`tests/selftest.cpp` runs the parts that work outside the game: BitStream memory ownership (leak checks through the CRT debug heap), color parsing, the memory helpers (it patches and executes real code), and the renderer on a real Direct3D 9 device (resets, device switches, reference counts). From `SAMP-ASI-Framework\` in an *x86 Native Tools Command Prompt*:
+
+```bat
+cl /nologo /EHsc /std:c++17 /MTd /D_DEBUG /D_CRT_SECURE_NO_WARNINGS /Isrc /I"%DXSDK_DIR%Include" ^
+   tests\selftest.cpp src\net\BitStream.cpp src\core\memory.cpp src\render\d3drender.cpp ^
+   /Fe:selftest.exe /link /LIBPATH:"%DXSDK_DIR%Lib\x86" d3d9.lib d3dx9.lib psapi.lib user32.lib gdi32.lib
+selftest.exe
+```
+
+It prints `all checks passed`, or one `FAIL` line per broken check. In-game behavior (hooks, offsets, packets) still has to be tested on a real SA:MP client.
+
+## Credits
+
+- **CentiuS**: original author of the SA:MP ASI Framework.
+- **Royzen**: the in-game overlay text ("SA:MP CONNECT by Royzen").
+- **[Rv_Team](https://gitlab.com/Rv_Team/samp-framework-c)**: the original GitLab repository this project comes from.
+- **[SAMP-API](https://github.com/BlastHackNet/SAMP-API)** by BlastHackNet (LUCHARE and contributors, MIT license): source of the multi-version offsets and of the struct layouts the versioned structs were checked against.
+- **[equinnoxy](https://github.com/equinnoxy)**: modular project layout, multi-version support, the Visual Studio project, bug and memory fixes, self-test.
+- **Microsoft Detours**: function hooking (`vendor/detours`).
+- **RakNet**: the `BitStream` implementation and RakClient interface are derived from RakNet.
+
+## License
+
+[MIT](LICENSE). Third-party code keeps its own license: Microsoft Detours (see "Detours license" above), RakNet-derived code and the SAMP-API-derived offsets (MIT).

@@ -3,7 +3,7 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.1.32414.318
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ASI-Project", "ASI-Project\ASI-Project.vcxproj", "{65B3891E-8BEA-4219-B0B8-F682FEFDE959}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "SAMP-ASI-Framework", "SAMP-ASI-Framework\SAMP-ASI-Framework.vcxproj", "{65B3891E-8BEA-4219-B0B8-F682FEFDE959}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

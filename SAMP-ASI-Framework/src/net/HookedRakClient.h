@@ -2,6 +2,11 @@
 	SA:MP ASI Framework
 	Author: CentiuS
 */
+
+#pragma once
+
+#include "RakClient.h"
+
 bool OnReceivePacket(Packet* p);
 
 class HookedRakClientInterface

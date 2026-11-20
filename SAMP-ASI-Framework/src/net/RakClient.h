@@ -5,7 +5,8 @@
 
 #pragma once
 
-#include "main.h"
+#include <Windows.h>
+#include "BitStream.h"
 
 typedef unsigned int RakNetTime;
 typedef long long RakNetTimeNS;

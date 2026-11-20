@@ -3,7 +3,7 @@
 	Author: CentiuS
 */
 
-#include "main.h"
+#include "d3drender.h"
 
 IDirect3DDevice9 *CD3DBaseRender::		m_pD3Ddev = NULL;
 IDirect3DStateBlock9 *CD3DBaseRender::	m_pD3DstateDraw = NULL;
@@ -31,8 +31,15 @@ CD3DBaseRender::~CD3DBaseRender ()
 
 HRESULT CD3DBaseRender::Initialize ( IDirect3DDevice9 *pD3Ddev )
 {
-	if ( m_pD3Ddev == NULL && (m_pD3Ddev = pD3Ddev) == NULL )
+	if ( pD3Ddev == NULL )
 		return E_FAIL;
+
+	// State blocks belong to one device: rebuild them when the game hands us a new one.
+	if ( m_pD3Ddev != pD3Ddev )
+	{
+		DeleteStates();
+		m_pD3Ddev = pD3Ddev;
+	}
 
 	if ( !m_statesOK && FAILED(CreateStates()) )
 		return E_FAIL;
@@ -138,17 +145,19 @@ HRESULT CD3DBaseRender::DeleteStates ()
 
 CD3DFont::CD3DFont ( const char *szFontName, int fontHeight, DWORD dwCreateFlags )
 {
-	strcpy( m_szFontName, (szFontName ? szFontName : "Arial"));
+	strncpy_s( m_szFontName, sizeof(m_szFontName), (szFontName ? szFontName : "Arial"), _TRUNCATE );
 
 	m_fontHeight = fontHeight;
 	m_dwCreateFlags = dwCreateFlags;
 
 	m_isReady = false;
-	m_statesOK = false;
+	// m_statesOK = false; // removed: m_statesOK is static and shared; resetting it here leaked the
+	//                     // state blocks of already-initialized renderers when a new font was created
 
 	m_pD3Dtex = NULL;
 	m_pD3Dbuf = NULL;
 	m_pRender = NULL;
+	m_pDevice = NULL;
 
 	m_maxTriangles = 224 * 2;
 
@@ -163,11 +172,15 @@ CD3DFont::CD3DFont ( const char *szFontName, int fontHeight, DWORD dwCreateFlags
 CD3DFont::~CD3DFont ()
 {
 	Invalidate();
+	SAFE_RELEASE( m_pD3Dtex );
+	delete m_pRender;
 }
 
 /* god, what a mess */
 HRESULT CD3DFont::Initialize ( IDirect3DDevice9 *pD3Ddev )
 {
+	m_isReady = false;
+
 	if ( FAILED(CD3DBaseRender::Initialize(pD3Ddev)) )
 		return E_FAIL;
 
@@ -177,20 +190,36 @@ HRESULT CD3DFont::Initialize ( IDirect3DDevice9 *pD3Ddev )
 	if ( FAILED(m_pRender->Initialize(pD3Ddev)) )
 		return E_FAIL;
 
+	// Resources of a previous device are useless on a new one.
+	if ( m_pDevice != pD3Ddev )
+	{
+		SAFE_RELEASE( m_pD3Dtex );
+		SAFE_RELEASE( m_pD3Dbuf );
+		m_pDevice = pD3Ddev;
+	}
+
+	// The glyph texture is MANAGED and survives Reset, so it is only built once per device.
+	if ( m_pD3Dtex == NULL && FAILED(CreateFontTexture()) )
+		return E_FAIL;
+
+	if ( m_pD3Dbuf == NULL && FAILED(m_pD3Ddev->CreateVertexBuffer(m_maxTriangles * 3 * sizeof(d3dvertex_s),
+				 D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, 0, D3DPOOL_DEFAULT, &m_pD3Dbuf, NULL)) )
+		return E_FAIL;
+
+	m_isReady = true;
+
+	return S_OK;
+}
+
+HRESULT CD3DFont::CreateFontTexture ()
+{
 	m_texWidth = m_texHeight = 512;
 
 	if ( FAILED(m_pD3Ddev->CreateTexture(m_texWidth, m_texHeight, 1, 0, D3DFMT_A4R4G4B4, D3DPOOL_MANAGED, &m_pD3Dtex,
 				 NULL)) )
 		return E_FAIL;
 
-	if ( FAILED(m_pD3Ddev->CreateVertexBuffer(m_maxTriangles * 3 * sizeof(d3dvertex_s),
-				 D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, 0, D3DPOOL_DEFAULT, &m_pD3Dbuf, NULL)) )
-	{
-		SAFE_RELEASE( m_pD3Dtex );
-		return E_FAIL;
-	}
-
-	DWORD		*pBitmapBits;
+	DWORD		*pBitmapBits = NULL;
 	BITMAPINFO	bmi;
 
 	memset( &bmi.bmiHeader, 0, sizeof(BITMAPINFOHEADER) );
@@ -202,7 +231,22 @@ HRESULT CD3DFont::Initialize ( IDirect3DDevice9 *pD3Ddev )
 	bmi.bmiHeader.biBitCount = 32;
 
 	HDC		hDC = CreateCompatibleDC( NULL );
+	if ( hDC == NULL )
+	{
+		SAFE_RELEASE( m_pD3Dtex );
+		return E_FAIL;
+	}
+
 	HBITMAP hbmBitmap = CreateDIBSection( hDC, &bmi, DIB_RGB_COLORS, (void **) &pBitmapBits, NULL, 0 );
+	if ( hbmBitmap == NULL || pBitmapBits == NULL )
+	{
+		if ( hbmBitmap )
+			DeleteObject( hbmBitmap );
+		DeleteDC( hDC );
+		SAFE_RELEASE( m_pD3Dtex );
+		return E_FAIL;
+	}
+
 	SetMapMode( hDC, MM_TEXT );
 
 	int		iHeight = -m_fontHeight * (int)GetDeviceCaps( hDC, LOGPIXELSY ) / 72;
@@ -215,13 +259,12 @@ HRESULT CD3DFont::Initialize ( IDirect3DDevice9 *pD3Ddev )
 	{
 		DeleteObject( hbmBitmap );
 		DeleteDC( hDC );
-		DeleteObject( hFont );
 		SAFE_RELEASE( m_pD3Dtex );
 		return E_FAIL;
 	}
 
-	SelectObject( hDC, hbmBitmap );
-	SelectObject( hDC, hFont );
+	HGDIOBJ hOldBitmap = SelectObject( hDC, hbmBitmap );
+	HGDIOBJ hOldFont = SelectObject( hDC, hFont );
 
 	RECT	all = { 0, 0, m_texWidth - 1, m_texWidth - 1 };
 	HBRUSH	green = CreateSolidBrush( RGB(0, 255, 0) );
@@ -303,35 +346,48 @@ HRESULT CD3DFont::Initialize ( IDirect3DDevice9 *pD3Ddev )
 		x += size.cx + ( 2 * m_chrSpacing );
 	}
 
+	// Make sure GDI finished drawing into the DIB before reading it.
+	GdiFlush();
+
 	D3DLOCKED_RECT	d3dlr;
-	m_pD3Dtex->LockRect( 0, &d3dlr, 0, 0 );
-
-	BYTE	*pDstRow = (BYTE *)d3dlr.pBits;
-	WORD	*pDst16;
-
-	for ( y = 0; y < m_texHeight; y++ )
+	HRESULT hr = m_pD3Dtex->LockRect( 0, &d3dlr, 0, 0 );
+	if ( SUCCEEDED(hr) )
 	{
-		pDst16 = (WORD *)pDstRow;
+		BYTE	*pDstRow = (BYTE *)d3dlr.pBits;
+		WORD	*pDst16;
 
-		for ( x = 0; x < m_texWidth; x++ )
+		for ( y = 0; y < m_texHeight; y++ )
 		{
-			DWORD	pixel = pBitmapBits[m_texWidth * y + x];
-			BYTE	bAlpha = 15 - ( ((BYTE) (pixel >> 8)) >> 4 );	// green channel
-			BYTE	bValue = ( (BYTE) (pixel >> 16) ) >> 4;			// red channel
-			*pDst16 = ( WORD ) ( bAlpha << 12 ) | ( bValue << 8 ) | ( bValue << 4 ) | ( bValue );
-			pDst16++;
+			pDst16 = (WORD *)pDstRow;
+
+			for ( x = 0; x < m_texWidth; x++ )
+			{
+				DWORD	pixel = pBitmapBits[m_texWidth * y + x];
+				BYTE	bAlpha = 15 - ( ((BYTE) (pixel >> 8)) >> 4 );	// green channel
+				BYTE	bValue = ( (BYTE) (pixel >> 16) ) >> 4;			// red channel
+				*pDst16 = ( WORD ) ( bAlpha << 12 ) | ( bValue << 8 ) | ( bValue << 4 ) | ( bValue );
+				pDst16++;
+			}
+
+			pDstRow += d3dlr.Pitch;
 		}
 
-		pDstRow += d3dlr.Pitch;
+		m_pD3Dtex->UnlockRect( 0 );
 	}
 
-	m_pD3Dtex->UnlockRect( 0 );
-
+	// Deselect before deleting, as GDI documents for objects selected into a DC.
+	// (Windows NT defers such deletes instead of leaking, but do not rely on that.)
+	SelectObject( hDC, hOldFont );
+	SelectObject( hDC, hOldBitmap );
 	DeleteObject( hbmBitmap );
-	DeleteDC( hDC );
 	DeleteObject( hFont );
+	DeleteDC( hDC );
 
-	m_isReady = true;
+	if ( FAILED(hr) )
+	{
+		SAFE_RELEASE( m_pD3Dtex );
+		return E_FAIL;
+	}
 
 	return S_OK;
 }
@@ -340,12 +396,13 @@ HRESULT CD3DFont::Invalidate ()
 {
 	m_isReady = false;
 
-	SAFE_RELEASE( m_pD3Dtex );
+	// SAFE_RELEASE( m_pD3Dtex ); // kept: MANAGED pool survives Reset, released in the destructor
 	SAFE_RELEASE( m_pD3Dbuf );
 
 	//SAFE_RELEASE(m_pD3DstateDraw);
 	//SAFE_RELEASE(m_pD3DstateNorm);
-	m_pRender->Invalidate();
+	if ( m_pRender )
+		m_pRender->Invalidate();
 
 	CD3DBaseRender::Invalidate();
 	return S_OK;
@@ -358,13 +415,17 @@ static signed char hex_to_dec(signed char ch)
 	if (ch >= 'A' && ch <= 'F')
 		return ch - 'A' + 10;
 	if (ch >= 'a' && ch <= 'f')
-		return ch - 'A' + 10;
+		return ch - 'a' + 10;
 
 	return -1;
 }
 
 D3DCOLOR hex_to_color(const char *str, int len)
 {
+	// Only RRGGBB / AARRGGBB are valid; anything longer would overflow buf below.
+	if (len != 6 && len != 8)
+		return 0;
+
 	char buf[12];
 	strncpy_s(buf, str, len);
 	D3DCOLOR color = 0x00;
@@ -473,11 +534,10 @@ HRESULT CD3DFont::Print ( float x, float y, DWORD color, const char *szText, boo
 				break;
 		}
 
+		// Unlock even when nothing was emitted (e.g. text made only of color codes).
+		m_pD3Dbuf->Unlock();
 		if ( usedTriangles > 0 )
-		{
-			m_pD3Dbuf->Unlock();
 			m_pD3Ddev->DrawPrimitive( D3DPT_TRIANGLELIST, 0, usedTriangles );
-		}
 	}
 
 	m_pD3Ddev->SetFVF( fvf );
@@ -545,6 +605,7 @@ CD3DRender::CD3DRender ( int numVertices )
 
 	m_maxVertex = numVertices;
 	m_curVertex = 0;
+	m_pDevice = NULL;
 }
 
 CD3DRender::~CD3DRender ()
@@ -554,14 +615,21 @@ CD3DRender::~CD3DRender ()
 
 HRESULT CD3DRender::Initialize ( IDirect3DDevice9 *pD3Ddev )
 {
+	// The vertex buffer of a previous device is useless on a new one.
+	if ( m_canRender && m_pDevice != pD3Ddev )
+		Invalidate();
+
+	// Always (re)check the shared state blocks: another renderer's Invalidate may have dropped them.
+	if ( FAILED(CD3DBaseRender::Initialize(pD3Ddev)) )
+		return E_FAIL;
+
 	if ( !m_canRender )
 	{
-		if ( FAILED(CD3DBaseRender::Initialize(pD3Ddev)) )
-			return E_FAIL;
 		if ( FAILED(m_pD3Ddev->CreateVertexBuffer(m_maxVertex * sizeof(d3dvertex_s),
 					 D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, 0, D3DPOOL_DEFAULT, &m_pD3Dbuf, NULL)) )
 			return E_FAIL;
 
+		m_pDevice = pD3Ddev;
 		m_canRender = true;
 	}
 
@@ -571,7 +639,8 @@ HRESULT CD3DRender::Initialize ( IDirect3DDevice9 *pD3Ddev )
 HRESULT CD3DRender::Invalidate ()
 {
 	SAFE_RELEASE( m_pD3Dbuf );
-	SAFE_RELEASE( m_texture );
+	// SAFE_RELEASE( m_texture ); // removed: D3DBindTexture does not AddRef, so this released the caller's texture
+	m_texture = NULL;
 	m_pVertex = NULL;
 
 	//SAFE_RELEASE(m_pD3DstateDraw);
@@ -601,6 +670,7 @@ HRESULT CD3DRender::Begin ( D3DPRIMITIVETYPE primType )
 HRESULT CD3DRender::End ()
 {
 	int numPrims;
+	bool locked = ( m_pVertex != NULL );
 
 	m_pVertex = NULL;
 
@@ -610,8 +680,9 @@ HRESULT CD3DRender::End ()
 		return E_FAIL;
 	}
 
-	if ( FAILED(CD3DBaseRender::BeginRender()) )
-		return E_FAIL;
+	// Unlock unconditionally: returning with the buffer locked broke every later Begin().
+	if ( locked )
+		m_pD3Dbuf->Unlock();
 
 	switch ( m_primType )
 	{
@@ -643,10 +714,11 @@ HRESULT CD3DRender::End ()
 
 	m_curVertex = 0;
 
+	if ( FAILED(CD3DBaseRender::BeginRender()) )
+		return E_FAIL;
+
 	if ( numPrims > 0 )
 	{
-		m_pD3Dbuf->Unlock();
-
 		DWORD	fvf;
 		m_pD3Ddev->GetFVF( &fvf );
 
@@ -693,8 +765,12 @@ void CD3DRender::D3DTexCoord2f ( float u, float v )
 
 HRESULT CD3DRender::D3DVertex2f ( float x, float y )
 {
-	if ( m_canRender && m_pVertex && ++m_curVertex < m_maxVertex )
+	// Count only vertices actually written, so End() never draws past the buffer.
+	if ( m_canRender && m_pVertex && m_curVertex < m_maxVertex )
+	{
 		*m_pVertex++ = Init2DVertex( x, y, m_color, m_tu, m_tv );
+		m_curVertex++;
+	}
 	else
 		return E_FAIL;
 
@@ -790,7 +866,9 @@ bool CD3DRender::DrawLine ( const D3DXVECTOR3 &a, const D3DXVECTOR3 &b, DWORD dw
 
 	//////////////////////////////////////////////////
 	// Lock the vertex buffer and copy in the verts.
-	m_pD3Dbuf->Lock( 0, 0, (void **) &lineList, D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK ); // flogs: D3DLOCK_NOSYSLOCK, D3DLOCK_DISCARD
+	// m_pD3Dbuf->Lock( 0, 0, (void **) &lineList, D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK );
+	// Removed: the vertices are drawn from this stack array via DrawPrimitiveUP and the vertex
+	// buffer is never used; the lock only stalled the GPU (and wrote a pointer over lineList[0]).
 	{
 		lineList[0].x = a.x;
 		lineList[0].y = a.y;
@@ -805,7 +883,7 @@ bool CD3DRender::DrawLine ( const D3DXVECTOR3 &a, const D3DXVECTOR3 &b, DWORD dw
 		lineList[1].specular = dwColor;
 	}
 
-	m_pD3Dbuf->Unlock();
+	// m_pD3Dbuf->Unlock();
 
 	// store FVF to restore original at the end of this function
 	DWORD		fvf;

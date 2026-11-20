@@ -1,0 +1,27 @@
+# Build output of the "Main" configuration ($(SolutionDir)Main\ and SAMP-ASI-Framework\Main\)
+Main/
+SAMP-ASI-Framework/Main/
+[Dd]ebug/
+[Rr]elease/
+
+# MSVC intermediates (vendor/detours/detours.lib is tracked on purpose, so *.lib is not ignored)
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.iobj
+*.ipdb
+*.exp
+*.tlog
+*.asi
+
+# tests/selftest.cpp built with cl from SAMP-ASI-Framework\
+SAMP-ASI-Framework/selftest.exe
+
+# Visual Studio
+.vs/
+ipch/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
