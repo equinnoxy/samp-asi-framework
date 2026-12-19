@@ -57,8 +57,8 @@ private:
 	{
 		DeviceHook &hook = ((CD3DHook *) self)->hook;
 		hook.hookDevice(*(IDirect3DDevice9 **) 0xC97C28);	// RwD3D9 device, GTA SA 1.0 US
-		if (HMODULE samp = GetModuleHandleA("samp.dll"))
-			hook.hookDevice(*(IDirect3DDevice9 **) ((DWORD) samp + SAMP_D3DDEVICE_OFFSET));
+		if (SampVersion())
+			hook.hookDevice(*(IDirect3DDevice9 **) ((DWORD) GetModuleHandleA("samp.dll") + SAMP_D3DDEVICE_OFFSET));
 	}
 };
 

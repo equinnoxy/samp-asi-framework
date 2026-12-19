@@ -1,15 +1,16 @@
 /*
-	Test of net/HookedRakClient.cpp against a real samp.dll (mapped without running it).
-	Same file in samp-framework-c, sw-admin-panel and samp-custom-models.
+	Test of net/HookedRakClient.cpp and samp/samp_version.h against a real samp.dll (mapped without running it).
+	Same file in samp-framework-c and samp-custom-models; sw-admin-panel has one without TestVersion.
 
 	Build and run from the folder with src\ and tests\ in an x86 Native Tools Command Prompt:
-	  cl /nologo /EHsc /std:c++17 /MTd /RTC1 /D_CRT_SECURE_NO_WARNINGS /Isrc tests\rakclient_test.cpp ^
+	  cl /nologo /EHsc /std:c++17 /MTd /RTC1 /D_CRT_SECURE_NO_WARNINGS /Isrc /I"%DXSDK_DIR%Include" tests\rakclient_test.cpp ^
 	     src\net\HookedRakClient.cpp src\net\BitStream.cpp /Fe:rakclient_test.exe
 	  rakclient_test.exe "C:\path\to\samp.dll"
 */
 
 #include <stdio.h>
 #include "net/HookedRakClient.h"
+#include "samp/samp_structs.h"
 
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d  %s\n", __LINE__, #x); failures++; } } while (0)
@@ -26,6 +27,46 @@ bool OnSendRpc(int rpcId, BitStream *) { g_rpc++; g_rpcId = rpcId; return true; 
 static Packet *__fastcall FakeReceive(void *, void *) { return g_queue < 2 ? &g_packets[g_queue++] : nullptr; }
 static void __fastcall FakeDeallocate(void *, void *, Packet *) { g_freed++; }
 
+// The right version, and its offsets point at what they should: each object's creation in samp.dll stores the pointer there.
+static void TestVersion(HMODULE samp)
+{
+	int version = SampVersionOf(samp);
+	printf("SampVersion %d\n", version);
+	CHECK(version != 0 && SampVersion() == version);
+	CHECK(SampVersionOf(GetModuleHandleA(nullptr)) == 0);
+	const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *) ((BYTE *) samp + ((const IMAGE_DOS_HEADER *) samp)->e_lfanew);
+	const DWORD pointers[] = { SAMP_INFO_OFFSET, SAMP_CHAT_INFO_OFFSET, SAMP_CHAT_INPUT_INFO_OFFSET, SAMP_D3DDEVICE_OFFSET };
+	for (DWORD offset : pointers)
+	{
+		DWORD address = (DWORD) samp + offset;
+		int stores = 0;
+		for (int s = 0; s < nt->FileHeader.NumberOfSections; s++)	// R1 has its code in a later section
+		{
+			const IMAGE_SECTION_HEADER &section = IMAGE_FIRST_SECTION(nt)[s];
+			const BYTE *code = (const BYTE *) samp + section.VirtualAddress;
+			for (DWORD i = 0; i + 5 < section.Misc.VirtualSize; i++)	// mov [address], eax
+				stores += code[i] == 0xA3 && *(const DWORD *) (code + i + 1) == address;
+		}
+		CHECK(stores > 0);
+	}
+	const DWORD functions[] = { SAMP_FUNC_ADDTOCHATWND, SAMP_FUNC_ADDCLIENTCMD, SAMP_FUNC_RESTARTGAME };
+	for (DWORD function : functions)
+	{
+		const BYTE *f = (const BYTE *) samp + function;
+		CHECK(f[0] >= 0x51 && f[0] <= 0x6A || f[0] == 0x83 || f[0] == 0x8B || f[0] == 0x81);	// a prologue
+		CHECK(f[-1] == 0xCC || f[-1] == 0x90 || f[-1] == 0xC3 || f[-3] == 0xC2);					// after padding or a ret
+	}
+	// versioned fields: written and read back at the offset of this version, only there
+	static BYTE pool[0x3000];
+	stPlayerPool *players = (stPlayerPool *) pool;
+	players->sLocalPlayerID = 0x1234;
+	CHECK(players->sLocalPlayerID == 0x1234);
+	static const DWORD id[] = { 0x4, 0x2F1C, 0x4, 0x0 }, listed[] = { 0xFDE, 0xFB4, 0x2A, 0xFD6 };
+	CHECK(*(WORD *) (pool + id[version - 1]) == 0x1234);
+	players->iIsListed[3] = 1;
+	CHECK(*(int *) (pool + listed[version - 1] + 12) == 1);
+}
+
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, nullptr, _IONBF, 0);
@@ -37,6 +78,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+	TestVersion(samp);
 	void **vt = FindRakClientVTable(samp);
 	CHECK(vt != nullptr);
 	if (!vt)

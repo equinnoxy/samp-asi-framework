@@ -102,81 +102,46 @@ enum
 
 #pragma pack(push, 1)
 
-// Layouts that follow SAMP_VERSION: stSAMP, stSAMPPools, stPlayerPool, stRemotePlayer.
+// The layouts of stSAMP, stSAMPPools, stPlayerPool and stRemotePlayer depend on the client version. Their fields are
+// MSVC properties that look the offset up at runtime (R1, R3-1, R5-1, DL): read and write them like normal members.
+// Only use these structs through pointers into samp.dll's memory; sizeof, offsetof and & of a field do not work.
+#define SAMP_FIELD(type, name, r1, r3, r5, dl) \
+	__declspec(property(get = get_##name, put = put_##name)) type name; \
+	type get_##name() const { return *(type const *) ((uintptr_t) this + SampOffset{ r1, r3, r5, dl }); } \
+	void put_##name(type value) { *(type *) ((uintptr_t) this + SampOffset{ r1, r3, r5, dl }) = value; }
+#define SAMP_ARRAY(type, name, r1, r3, r5, dl) \
+	__declspec(property(get = get_##name)) type *name; \
+	type *get_##name() const { return (type *) ((uintptr_t) this + SampOffset{ r1, r3, r5, dl }); }
+
 // Identical in every supported version (checked against SAMP-API): stChatInfo, stInputInfo.
 // Every other layout below was mapped for 0.3.7-R1 only: check SAMP-API before relying
 // on it with another version.
 struct stSAMPPools
 {
-#if SAMP_VERSION == SAMP_037_R1
-	struct stActorPool		*pActor;
-	struct stObjectPool		*pObject;
-	struct stGangzonePool	*pGangzone;
-	struct stTextLabelPool	*pText3D;
-	struct stTextdrawPool	*pTextdraw;
-	void					*pPlayerLabels;
-	struct stPlayerPool		*pPlayer;
-	struct stVehiclePool	*pVehicle;
-	struct stPickupPool		*pPickup;
-#elif SAMP_VERSION == SAMP_037_R5_1
-	struct stVehiclePool	*pVehicle;
-	struct stPlayerPool		*pPlayer;
-	struct stPickupPool		*pPickup;
-	struct stObjectPool		*pObject;
-	struct stActorPool		*pActor;
-	struct stGangzonePool	*pGangzone;
-	struct stTextLabelPool	*pText3D;
-	struct stTextdrawPool	*pTextdraw;
-	void					*pMenu;
-#else
-	void					*pMenu;
-	struct stActorPool		*pActor;
-	struct stPlayerPool		*pPlayer;
-	struct stVehiclePool	*pVehicle;
-	struct stPickupPool		*pPickup;
-	struct stObjectPool		*pObject;
-	struct stGangzonePool	*pGangzone;
-	struct stTextLabelPool	*pText3D;
-	struct stTextdrawPool	*pTextdraw;
-#endif
+	SAMP_FIELD(struct stActorPool *, pActor, 0x0, 0x4, 0x10, 0x4)
+	SAMP_FIELD(struct stObjectPool *, pObject, 0x4, 0x14, 0xC, 0x14)
+	SAMP_FIELD(struct stGangzonePool *, pGangzone, 0x8, 0x18, 0x14, 0x18)
+	SAMP_FIELD(struct stTextLabelPool *, pText3D, 0xC, 0x1C, 0x18, 0x1C)
+	SAMP_FIELD(struct stTextdrawPool *, pTextdraw, 0x10, 0x20, 0x1C, 0x20)
+	SAMP_FIELD(struct stPlayerPool *, pPlayer, 0x18, 0x8, 0x4, 0x8)
+	SAMP_FIELD(struct stVehiclePool *, pVehicle, 0x1C, 0xC, 0x0, 0xC)
+	SAMP_FIELD(struct stPickupPool *, pPickup, 0x20, 0x10, 0x8, 0x10)
+	SAMP_FIELD(void *, pMenu, 0x14, 0x0, 0x20, 0x0)
 };
 
 struct stSAMP
 {
-#if SAMP_VERSION == SAMP_037_R1
-	void					*pUnk0[2];
-	uint8_t					byteSpace[24];
-#elif SAMP_VERSION == SAMP_037_R5_1
-	void					*pRakClientInterface;
-	uint8_t					byteSpace[44];
-#else
-	uint8_t					byteSpace[44];
-	void					*pRakClientInterface;
-#endif
-	char					szIP[257];
-	char					szHostname[259];
-	uint8_t					byteUnk1;
-	uint32_t				ulPort;
-	uint32_t				ulMapIcons[100];
-	int						iLanMode;
-	int						iGameState;
-	uint32_t				ulConnectTick;
-	struct stServerPresets	*pSettings;
-#if SAMP_VERSION == SAMP_037_R1
-	void					*pRakClientInterface;
-#else
-	uint8_t					byteUnk2[5];
-#endif
-	struct stSAMPPools		*pPools;
+	SAMP_ARRAY(char, szIP, 0x20, 0x30, 0x30, 0x30)
+	SAMP_ARRAY(char, szHostname, 0x121, 0x131, 0x131, 0x131)
+	SAMP_FIELD(uint32_t, ulPort, 0x225, 0x235, 0x235, 0x235)
+	SAMP_ARRAY(uint32_t, ulMapIcons, 0x229, 0x239, 0x239, 0x239)
+	SAMP_FIELD(int, iLanMode, 0x3B9, 0x3C9, 0x3C9, 0x3C9)
+	SAMP_FIELD(int, iGameState, 0x3BD, 0x3CD, 0x3CD, 0x3CD)
+	SAMP_FIELD(uint32_t, ulConnectTick, 0x3C1, 0x3D1, 0x3D1, 0x3D1)
+	SAMP_FIELD(struct stServerPresets *, pSettings, 0x3C5, 0x3D5, 0x3D5, 0x3D5)
+	SAMP_FIELD(void *, pRakClientInterface, 0x3C9, 0x2C, 0x0, 0x2C)
+	SAMP_FIELD(struct stSAMPPools *, pPools, 0x3CD, 0x3DE, 0x3DE, 0x3DE)
 };
-
-#if SAMP_VERSION == SAMP_037_R1
-static_assert(offsetof(stSAMP, pRakClientInterface) == 0x3C9 && offsetof(stSAMP, pPools) == 0x3CD, "stSAMP layout (R1)");
-#elif SAMP_VERSION == SAMP_037_R5_1
-static_assert(offsetof(stSAMP, pRakClientInterface) == 0x0 && offsetof(stSAMP, pPools) == 0x3DE, "stSAMP layout (R5-1)");
-#else
-static_assert(offsetof(stSAMP, pRakClientInterface) == 0x2C && offsetof(stSAMP, pPools) == 0x3DE, "stSAMP layout (R3-1/DL)");
-#endif
 
 struct stServerPresets
 {
@@ -304,93 +269,21 @@ struct stPickupPool
 
 struct stPlayerPool
 {
-#if SAMP_VERSION == SAMP_037_R1
-	union
-	{
-		uint32_t			ulUnk0;
-		int					iLargestPlayerID;
-	};
-	uint16_t				sLocalPlayerID;
-	void					*pVTBL_txtHandler;
-	union
-	{
-		char	szLocalPlayerName[16];
-		char	*pszLocalPlayerName;
-	};
-	int						iLocalPlayerNameLen;
-	int						iLocalPlayerNameAllocated;
-	struct stLocalPlayer	*pLocalPlayer;
-	int						iLocalPlayerPing;
-	int						iLocalPlayerScore;
-	struct stRemotePlayer	*pRemotePlayer[SAMP_MAX_PLAYERS];
-	int						iIsListed[SAMP_MAX_PLAYERS];
-	uint32_t				ulUnk1[SAMP_MAX_PLAYERS];
-#elif SAMP_VERSION == SAMP_037_R3_1
-	union
-	{
-		uint32_t			ulUnk0;
-		int					iLargestPlayerID;
-	};
-	struct stRemotePlayer	*pRemotePlayer[SAMP_MAX_PLAYERS];
-	int						iIsListed[SAMP_MAX_PLAYERS];
-	uint32_t				ulUnk1[SAMP_MAX_PLAYERS];
-	int						iLocalPlayerPing;
-	int						iLocalPlayerScore;
-	uint16_t				sLocalPlayerID;
-	void					*pVTBL_txtHandler;
-	union
-	{
-		char	szLocalPlayerName[16];
-		char	*pszLocalPlayerName;
-	};
-	int						iLocalPlayerNameLen;
-	int						iLocalPlayerNameAllocated;
-	struct stLocalPlayer	*pLocalPlayer;
-#elif SAMP_VERSION == SAMP_037_R5_1
-	int						iLocalPlayerScore;
-	uint16_t				sLocalPlayerID;
-	void					*pVTBL_txtHandler;
-	union
-	{
-		char	szLocalPlayerName[16];
-		char	*pszLocalPlayerName;
-	};
-	int						iLocalPlayerNameLen;
-	int						iLocalPlayerNameAllocated;
-	int						iLocalPlayerPing;
-	struct stLocalPlayer	*pLocalPlayer;
-	int						iIsListed[SAMP_MAX_PLAYERS];
-	uint32_t				ulUnk1[SAMP_MAX_PLAYERS];
-	struct stRemotePlayer	*pRemotePlayer[SAMP_MAX_PLAYERS];
-	union
-	{
-		uint32_t			ulUnk0;
-		int					iLargestPlayerID;
-	};
-#else
-	uint16_t				sLocalPlayerID;
-	void					*pVTBL_txtHandler;
-	union
-	{
-		char	szLocalPlayerName[16];
-		char	*pszLocalPlayerName;
-	};
-	int						iLocalPlayerNameLen;
-	int						iLocalPlayerNameAllocated;
-	struct stLocalPlayer	*pLocalPlayer;
-	union
-	{
-		uint32_t			ulUnk0;
-		int					iLargestPlayerID;
-	};
-	struct stRemotePlayer	*pRemotePlayer[SAMP_MAX_PLAYERS];
-	int						iIsListed[SAMP_MAX_PLAYERS];
-	uint32_t				ulUnk1[SAMP_MAX_PLAYERS];
-	int						iLocalPlayerPing;
-	int						iLocalPlayerScore;
-#endif
+	SAMP_FIELD(int, iLargestPlayerID, 0x0, 0x0, 0x2F3A, 0x22)
+	SAMP_FIELD(uint16_t, sLocalPlayerID, 0x4, 0x2F1C, 0x4, 0x0)
+	SAMP_FIELD(void *, pVTBL_txtHandler, 0x6, 0x2F1E, 0x6, 0x2)
+	// std::string: text in the buffer up to 15 chars (iLocalPlayerNameAllocated <= 15), behind the pointer otherwise
+	SAMP_ARRAY(char, szLocalPlayerName, 0xA, 0x2F22, 0xA, 0x6)
+	SAMP_FIELD(char *, pszLocalPlayerName, 0xA, 0x2F22, 0xA, 0x6)
+	SAMP_FIELD(int, iLocalPlayerNameLen, 0x1A, 0x2F32, 0x1A, 0x16)
+	SAMP_FIELD(int, iLocalPlayerNameAllocated, 0x1E, 0x2F36, 0x1E, 0x1A)
+	SAMP_FIELD(struct stLocalPlayer *, pLocalPlayer, 0x22, 0x2F3A, 0x26, 0x1E)
+	SAMP_FIELD(int, iLocalPlayerPing, 0x26, 0x2F14, 0x22, 0x2F36)
+	SAMP_FIELD(int, iLocalPlayerScore, 0x2A, 0x2F18, 0x0, 0x2F3A)
+	SAMP_ARRAY(struct stRemotePlayer *, pRemotePlayer, 0x2E, 0x4, 0x1F8A, 0x26)
+	SAMP_ARRAY(int, iIsListed, 0xFDE, 0xFB4, 0x2A, 0xFD6)
+	SAMP_ARRAY(uint32_t, ulUnk1, 0x1F8E, 0x1F64, 0xFDA, 0x1F86)
 };
-static_assert(sizeof(stPlayerPool) == 46 + SAMP_MAX_PLAYERS * 12, "stPlayerPool layout");
 
 struct stSAMPKeys
 {
@@ -677,66 +570,16 @@ struct stRemotePlayerData
 // stRemotePlayerData (pPlayerData) is still the R1 layout in every version.
 struct stRemotePlayer
 {
-#if SAMP_VERSION == SAMP_037_R1
-	stRemotePlayerData	*pPlayerData;
-	int					iIsNPC;
-	void				*pVTBL_txtHandler;
-	union
-	{
-		char			szPlayerName[16];
-		char			*pszPlayerName;
-	};
-	int					iNameLen;
-	int					iNameAllocated;
-	int					iScore;
-	int					iPing;
-#elif SAMP_VERSION == SAMP_037_R3_1
-	stRemotePlayerData	*pPlayerData;
-	int					iPing;
-	void				*pVTBL_txtHandler;
-	union
-	{
-		char			szPlayerName[16];
-		char			*pszPlayerName;
-	};
-	int					iNameLen;
-	int					iNameAllocated;
-	int					iScore;
-	int					iIsNPC;
-#elif SAMP_VERSION == SAMP_037_R5_1
-	uint32_t			ulUnk0;
-	int					iScore;
-	int					iIsNPC;
-	int					iPing;
-	stRemotePlayerData	*pPlayerData;
-	void				*pVTBL_txtHandler;
-	union
-	{
-		char			szPlayerName[16];
-		char			*pszPlayerName;
-	};
-	int					iNameLen;
-	int					iNameAllocated;
-#else
-	int					iScore;
-	int					iIsNPC;
-	stRemotePlayerData	*pPlayerData;
-	int					iPing;
-	void				*pVTBL_txtHandler;
-	union
-	{
-		char			szPlayerName[16];
-		char			*pszPlayerName;
-	};
-	int					iNameLen;
-	int					iNameAllocated;
-#endif
+	SAMP_FIELD(struct stRemotePlayerData *, pPlayerData, 0x0, 0x0, 0x10, 0x8)
+	SAMP_FIELD(int, iIsNPC, 0x4, 0x28, 0x8, 0x4)
+	SAMP_FIELD(void *, pVTBL_txtHandler, 0x8, 0x8, 0x14, 0x10)
+	SAMP_ARRAY(char, szPlayerName, 0xC, 0xC, 0x18, 0x14)
+	SAMP_FIELD(char *, pszPlayerName, 0xC, 0xC, 0x18, 0x14)
+	SAMP_FIELD(int, iNameLen, 0x1C, 0x1C, 0x28, 0x24)
+	SAMP_FIELD(int, iNameAllocated, 0x20, 0x20, 0x2C, 0x28)
+	SAMP_FIELD(int, iScore, 0x24, 0x24, 0x4, 0x0)
+	SAMP_FIELD(int, iPing, 0x28, 0x4, 0xC, 0xC)
 };
-#if SAMP_VERSION == SAMP_037_R5_1
-static_assert(sizeof(stRemotePlayer) == 48, "stRemotePlayer layout");
-#else
-static_assert(sizeof(stRemotePlayer) == 44, "stRemotePlayer layout");
-#endif
 
 template <typename T>
 struct stSAMPEntity

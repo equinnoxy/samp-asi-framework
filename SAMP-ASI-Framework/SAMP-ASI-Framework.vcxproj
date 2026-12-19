@@ -37,8 +37,6 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <AdditionalIncludeDirectories>src;vendor\detours;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <!-- msbuild /p:SampVersion=SAMP_037_R3_1 (see src\samp\samp_version.h) -->
-      <PreprocessorDefinitions Condition="'$(SampVersion)'!=''">SAMP_VERSION=$(SampVersion);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;WIN32;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>

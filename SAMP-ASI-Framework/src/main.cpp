@@ -6,6 +6,14 @@ CD3DHook *pD3DHook;
 
 void mainThread(void *pvParams)
 {
+	while (!GetModuleHandleA("samp.dll"))
+		Sleep(100);
+	if (!SampVersion())
+	{
+		OutputDebugStringA("SAMP-ASI-Framework: unknown samp.dll version, nothing installed\n");
+		return;
+	}
+
 	// Hooks are installed here, not in DllMain: LoadLibrary under the loader lock can deadlock.
 	pD3DHook = new CD3DHook();
 	pD3DHook->install();

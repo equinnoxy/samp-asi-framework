@@ -67,7 +67,7 @@ bool SAMPFramework::tryInit(void)
 	if (dwSAMPAddr == 0)
 		dwSAMPAddr = (DWORD) GetModuleHandleA("samp.dll");
 
-	if (dwSAMPAddr == 0)
+	if (dwSAMPAddr == 0 || !SampVersion())
 		return false;
 
 	g_SAMP = *(stSAMP **) (dwSAMPAddr + SAMP_INFO_OFFSET);
