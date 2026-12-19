@@ -44,12 +44,14 @@ void SAMPFramework::addClientCommand(const char *szCmd, CMDPROC pFunc)
 
 void SAMPFramework::sendPacket(BitStream *bsParams)
 {
-	g_RakClient->Send(bsParams, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
+	if (RakClientInterface *rak = getRakClientInterface())
+		rak->Send(bsParams, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
 }
 
 void SAMPFramework::sendRPC(int rpcId, BitStream *bitStream, PacketPriority priority, PacketReliability reliability, char orderingChannel, bool shiftTimestamp)
 {
-	g_RakClient->RPC(&rpcId, bitStream, priority, reliability, orderingChannel, shiftTimestamp);
+	if (RakClientInterface *rak = getRakClientInterface())
+		rak->RPC(&rpcId, bitStream, priority, reliability, orderingChannel, shiftTimestamp);
 }
 
 void SAMPFramework::restartGame()
@@ -86,10 +88,9 @@ bool SAMPFramework::tryInit(void)
 	if (g_SAMP->pRakClientInterface == nullptr)
 		return false;
 
-	g_RakClient = (RakClientInterface *) g_SAMP->pRakClientInterface;
-	// Restored by shutdown() on unload.
-	g_HookedRakClient = new HookedRakClientInterface();
-	g_SAMP->pRakClientInterface = g_HookedRakClient;
+	// Hooks samp.dll's own RakClient; the pointer itself is left alone (see HookedRakClient.h).
+	if (!InstallRakClientHook((HMODULE) dwSAMPAddr))
+		OutputDebugStringA("SAMP-ASI-Framework: RakClient hook failed (unknown samp.dll)\n");
 
 	g_Vehicles = g_SAMP->pPools->pVehicle;
 	g_Players = g_SAMP->pPools->pPlayer;
@@ -99,8 +100,8 @@ bool SAMPFramework::tryInit(void)
 	return true;
 }
 
-// Puts samp.dll's own RakClient back and frees the wrapper. Only for an explicit unload (FreeLibrary):
-// a call already running inside HookedRakClientInterface at that moment is not waited for.
+// Removes the RakClient hook. Only for an explicit unload (FreeLibrary):
+// a call already running inside the hook at that moment is not waited for.
 void SAMPFramework::shutdown(void)
 {
 	if (!isInited)
@@ -108,9 +109,5 @@ void SAMPFramework::shutdown(void)
 
 	isInited = false;
 
-	// Only undo our own patch; leave the slot alone if something else replaced it since.
-	if (g_SAMP->pRakClientInterface == g_HookedRakClient)
-		g_SAMP->pRakClientInterface = g_RakClient;
-	delete g_HookedRakClient;
-	g_HookedRakClient = nullptr;
+	RemoveRakClientHook();
 }

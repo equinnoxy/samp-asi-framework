@@ -1,295 +1,128 @@
 /*
-	SA:MP ASI Framework
-	Author: CentiuS
+	RakClient vtable hook (see HookedRakClient.h).
 */
 
 #include "HookedRakClient.h"
-#include "samp/samp.h"
+#include <string.h>
 
-bool HookedRakClientInterface::RPC(int* uniqueID, BitStream *parameters, PacketPriority priority, PacketReliability reliability, char orderingChannel, bool shiftTimestamp)
+// MSVC lays out overloads in reverse order of declaration: the BitStream versions of Send and RPC come
+// first. Checked in samp.dll 0.3.7-R1, 0.3.7-R5 and 0.3.DL-R1 by the stack bytes each function pops.
+enum { VT_SEND_BS = 6, VT_SEND_DATA = 7, VT_RECEIVE = 8, VT_RPC_BS = 25 };
+
+typedef bool(__thiscall *SendBs_t)(void *self, BitStream *bs, PacketPriority priority, PacketReliability reliability, char channel);
+typedef bool(__thiscall *SendData_t)(void *self, const char *data, int length, PacketPriority priority, PacketReliability reliability, char channel);
+typedef Packet *(__thiscall *Receive_t)(void *self);
+typedef bool(__thiscall *RpcBs_t)(void *self, int *rpcId, BitStream *bs, PacketPriority priority, PacketReliability reliability, char channel, bool timestamp);
+
+static void **g_vt = nullptr;
+static SendBs_t Orig_SendBs;
+static SendData_t Orig_SendData;
+static Receive_t Orig_Receive;
+static RpcBs_t Orig_RpcBs;
+
+// __fastcall with a dummy edx receives a __thiscall call
+static bool __fastcall Hooked_SendBs(void *self, void *, BitStream *bs, PacketPriority priority, PacketReliability reliability, char channel)
 {
-	return pSAMP->getRakClientInterface()->RPC(uniqueID, parameters, priority, reliability, orderingChannel, shiftTimestamp);
+	if (bs && !OnSendPacket(bs->GetData(), bs->GetNumberOfBytesUsed()))
+		return false;
+	return Orig_SendBs(self, bs, priority, reliability, channel);
 }
 
-bool HookedRakClientInterface::Send(BitStream * bitStream, PacketPriority priority, PacketReliability reliability, char orderingChannel)
+static bool __fastcall Hooked_SendData(void *self, void *, const char *data, int length, PacketPriority priority, PacketReliability reliability, char channel)
 {
-	return pSAMP->getRakClientInterface()->Send(bitStream, priority, reliability, orderingChannel);
+	if (data && !OnSendPacket((unsigned char *) data, length))
+		return false;
+	return Orig_SendData(self, data, length, priority, reliability, channel);
 }
-/*Packet* HookedRakClientInterface::Receive(void)
-{
-	Packet *packet = pSAMP->getRakClientInterface()->Receive();
-	if (packet != nullptr && (packet->data[0] > 0 && packet->data[0] < 255) && packet->data && packet->length > 0)
-	{
-		//receive packets here
-	}
-	return packet;
-}*/
 
-Packet* HookedRakClientInterface::Receive(void)
+static Packet *__fastcall Hooked_Receive(void *self, void *)
 {
-	
-	Packet* p = pSAMP->getRakClientInterface()->Receive();
-	while (p != nullptr)
+	Packet *p = Orig_Receive(self);
+	while (p && !OnReceivePacket(p))
 	{
-		if (OnReceivePacket(p))
-			break;
-		pSAMP->getRakClientInterface()->DeallocatePacket(p);
-		p = pSAMP->getRakClientInterface()->Receive();
+		// nullptr means "queue empty" to SA:MP: after a dropped packet return the next one
+		((RakClientInterface *) self)->DeallocatePacket(p);
+		p = Orig_Receive(self);
 	}
 	return p;
 }
 
-bool HookedRakClientInterface::Connect(const char* host, unsigned short serverPort, unsigned short clientPort, unsigned int depreciated, int threadSleepTimer)
+static bool __fastcall Hooked_RpcBs(void *self, void *, int *rpcId, BitStream *bs, PacketPriority priority, PacketReliability reliability, char channel, bool timestamp)
 {
-	return pSAMP->getRakClientInterface()->Connect(host, serverPort, clientPort, depreciated, threadSleepTimer);
+	if (rpcId && !OnSendRpc(*rpcId, bs))
+		return false;
+	return Orig_RpcBs(self, rpcId, bs, priority, reliability, channel, timestamp);
 }
 
-void HookedRakClientInterface::Disconnect(unsigned int blockDuration, unsigned char orderingChannel)
+static const struct { int slot; void *hook; void **orig; } HOOKS[] = {
+	{ VT_SEND_BS, (void *) Hooked_SendBs, (void **) &Orig_SendBs },
+	{ VT_SEND_DATA, (void *) Hooked_SendData, (void **) &Orig_SendData },
+	{ VT_RECEIVE, (void *) Hooked_Receive, (void **) &Orig_Receive },
+	{ VT_RPC_BS, (void *) Hooked_RpcBs, (void **) &Orig_RpcBs },
+};
+
+// RakClient derives from RakPeer and, at +0xDDE, from RakClientInterface. Its constructor stores the
+// interface vtable with "mov [reg+0DDEh], imm32", and the destructor in slot 0 starts with "sub ecx, 0DDEh".
+// That identifies the vtable in every samp.dll build without an offset table.
+void **FindRakClientVTable(HMODULE samp)
 {
-	pSAMP->getRakClientInterface()->Disconnect(blockDuration, orderingChannel);
+	if (!samp)
+		return nullptr;
+	const unsigned char *base = (const unsigned char *) samp;
+	const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *) (base + ((const IMAGE_DOS_HEADER *) base)->e_lfanew);
+	const IMAGE_SECTION_HEADER *text = IMAGE_FIRST_SECTION(nt);
+	const DWORD begin = (DWORD) base, end = begin + nt->OptionalHeader.SizeOfImage;
+	const unsigned char *p = base + text->VirtualAddress, *last = p + text->Misc.VirtualSize - 10;
+	for (; p <= last; p++)
+	{
+		if (p[0] != 0xC7 || (p[1] & 0xF8) != 0x80 || memcmp(p + 2, "\xDE\x0D\x00\x00", 4) != 0)
+			continue;
+		const DWORD vt = *(const DWORD *) (p + 6);
+		if (vt < begin || vt > end - 4 * (VT_RPC_BS + 1))
+			continue;
+		const DWORD dtor = *(const DWORD *) vt;
+		if (dtor >= begin && dtor <= end - 6 && memcmp((const void *) dtor, "\x81\xE9\xDE\x0D\x00\x00", 6) == 0)
+			return (void **) vt;
+	}
+	return nullptr;
 }
 
-void HookedRakClientInterface::InitializeSecurity(const char *privKeyP, const char *privKeyQ)
+// One aligned pointer write: atomic for the game thread, which may be inside RakClient right now.
+static void SwapSlots(bool install)
 {
-	pSAMP->getRakClientInterface()->InitializeSecurity(privKeyP, privKeyQ);
+	DWORD old;
+	if (!VirtualProtect(g_vt, (VT_RPC_BS + 1) * sizeof(void *), PAGE_EXECUTE_READWRITE, &old))
+	{
+		if (install)
+			g_vt = nullptr;
+		return;
+	}
+	for (const auto &h : HOOKS)
+	{
+		if (install)
+		{
+			*h.orig = g_vt[h.slot];		// before the slot goes live; may be another plugin's hook, it stays in the chain
+			InterlockedExchangePointer(&g_vt[h.slot], h.hook);
+		}
+		else	// only undo our own entry: a mod that hooked after us keeps its chain
+			InterlockedCompareExchangePointer(&g_vt[h.slot], *h.orig, h.hook);
+	}
+	VirtualProtect(g_vt, (VT_RPC_BS + 1) * sizeof(void *), old, &old);
 }
 
-void HookedRakClientInterface::SetPassword(const char *_password)
+bool InstallRakClientHook(HMODULE samp)
 {
-	pSAMP->getRakClientInterface()->SetPassword(_password);
+	if (g_vt)
+		return true;
+	g_vt = FindRakClientVTable(samp);
+	if (g_vt)
+		SwapSlots(true);
+	return g_vt != nullptr;
 }
 
-bool HookedRakClientInterface::HasPassword(void) const
+void RemoveRakClientHook()
 {
-	return pSAMP->getRakClientInterface()->HasPassword();
-}
-
-bool HookedRakClientInterface::Send(const char *data, const int length, PacketPriority priority, PacketReliability reliability, char orderingChannel)
-{
-	return pSAMP->getRakClientInterface()->Send(data, length, priority, reliability, orderingChannel);
-}
-
-void HookedRakClientInterface::DeallocatePacket(Packet *packet)
-{
-	pSAMP->getRakClientInterface()->DeallocatePacket(packet);
-}
-
-void HookedRakClientInterface::PingServer(void)
-{
-	pSAMP->getRakClientInterface()->PingServer();
-}
-
-void HookedRakClientInterface::PingServer(const char* host, unsigned short serverPort, unsigned short clientPort, bool onlyReplyOnAcceptingConnections)
-{
-	pSAMP->getRakClientInterface()->PingServer(host, serverPort, clientPort, onlyReplyOnAcceptingConnections);
-}
-
-int HookedRakClientInterface::GetAveragePing(void)
-{
-	return pSAMP->getRakClientInterface()->GetAveragePing();
-}
-
-int HookedRakClientInterface::GetLastPing(void) const
-{
-	return pSAMP->getRakClientInterface()->GetLastPing();
-}
-
-int HookedRakClientInterface::GetLowestPing(void) const
-{
-	return pSAMP->getRakClientInterface()->GetLowestPing();
-}
-
-int HookedRakClientInterface::GetPlayerPing(const PlayerID playerId)
-{
-	return pSAMP->getRakClientInterface()->GetPlayerPing(playerId);
-}
-
-void HookedRakClientInterface::StartOccasionalPing(void)
-{
-	pSAMP->getRakClientInterface()->StartOccasionalPing();
-}
-
-void HookedRakClientInterface::StopOccasionalPing(void)
-{
-	pSAMP->getRakClientInterface()->StopOccasionalPing();
-}
-
-bool HookedRakClientInterface::IsConnected(void) const
-{
-	return pSAMP->getRakClientInterface()->IsConnected();
-}
-
-unsigned int HookedRakClientInterface::GetSynchronizedRandomInteger(void) const
-{
-	return pSAMP->getRakClientInterface()->GetSynchronizedRandomInteger();
-}
-
-bool HookedRakClientInterface::GenerateCompressionLayer(unsigned int inputFrequencyTable[256], bool inputLayer)
-{
-	return pSAMP->getRakClientInterface()->GenerateCompressionLayer(inputFrequencyTable, inputLayer);
-}
-
-bool HookedRakClientInterface::DeleteCompressionLayer(bool inputLayer)
-{
-	return pSAMP->getRakClientInterface()->DeleteCompressionLayer(inputLayer);
-}
-
-void HookedRakClientInterface::RegisterAsRemoteProcedureCall(int* uniqueID, void(*functionPointer) (RPCParameters *rpcParms))
-{
-	pSAMP->getRakClientInterface()->RegisterAsRemoteProcedureCall(uniqueID, functionPointer);
-}
-
-void HookedRakClientInterface::RegisterClassMemberRPC(int* uniqueID, void *functionPointer)
-{
-	pSAMP->getRakClientInterface()->RegisterClassMemberRPC(uniqueID, functionPointer);
-}
-
-void HookedRakClientInterface::UnregisterAsRemoteProcedureCall(int* uniqueID)
-{
-	pSAMP->getRakClientInterface()->UnregisterAsRemoteProcedureCall(uniqueID);
-}
-
-bool HookedRakClientInterface::RPC(int* uniqueID, const char *data, unsigned int bitLength, PacketPriority priority, PacketReliability reliability, char orderingChannel, bool shiftTimestamp)
-{
-	return pSAMP->getRakClientInterface()->RPC(uniqueID, data, bitLength, priority, reliability, orderingChannel, shiftTimestamp);
-}
-
-void HookedRakClientInterface::SetTrackFrequencyTable(bool b)
-{
-	pSAMP->getRakClientInterface()->SetTrackFrequencyTable(b);
-}
-
-bool HookedRakClientInterface::GetSendFrequencyTable(unsigned int outputFrequencyTable[256])
-{
-	return pSAMP->getRakClientInterface()->GetSendFrequencyTable(outputFrequencyTable);
-}
-
-float HookedRakClientInterface::GetCompressionRatio(void) const
-{
-	return pSAMP->getRakClientInterface()->GetCompressionRatio();
-}
-
-float HookedRakClientInterface::GetDecompressionRatio(void) const
-{
-	return pSAMP->getRakClientInterface()->GetDecompressionRatio();
-}
-
-void HookedRakClientInterface::AttachPlugin(void *messageHandler)
-{
-	pSAMP->getRakClientInterface()->AttachPlugin(messageHandler);
-}
-
-void HookedRakClientInterface::DetachPlugin(void *messageHandler)
-{
-	pSAMP->getRakClientInterface()->DetachPlugin(messageHandler);
-}
-
-BitStream * HookedRakClientInterface::GetStaticServerData(void)
-{
-	return pSAMP->getRakClientInterface()->GetStaticServerData();
-}
-
-void HookedRakClientInterface::SetStaticServerData(const char *data, const int length)
-{
-	pSAMP->getRakClientInterface()->SetStaticServerData(data, length);
-}
-
-BitStream * HookedRakClientInterface::GetStaticClientData(const PlayerID playerId)
-{
-	return pSAMP->getRakClientInterface()->GetStaticClientData(playerId);
-}
-
-void HookedRakClientInterface::SetStaticClientData(const PlayerID playerId, const char *data, const int length)
-{
-	pSAMP->getRakClientInterface()->SetStaticClientData(playerId, data, length);
-}
-
-void HookedRakClientInterface::SendStaticClientDataToServer(void)
-{
-	pSAMP->getRakClientInterface()->SendStaticClientDataToServer();
-}
-
-PlayerID HookedRakClientInterface::GetServerID(void) const
-{
-	return pSAMP->getRakClientInterface()->GetServerID();
-}
-
-PlayerID HookedRakClientInterface::GetPlayerID(void) const
-{
-	return pSAMP->getRakClientInterface()->GetPlayerID();
-}
-
-PlayerID HookedRakClientInterface::GetInternalID(void) const
-{
-	return pSAMP->getRakClientInterface()->GetInternalID();
-}
-
-const char* HookedRakClientInterface::PlayerIDToDottedIP(const PlayerID playerId) const
-{
-	return pSAMP->getRakClientInterface()->PlayerIDToDottedIP(playerId);
-}
-
-void HookedRakClientInterface::PushBackPacket(Packet *packet, bool pushAtHead)
-{
-	pSAMP->getRakClientInterface()->PushBackPacket(packet, pushAtHead);
-}
-
-void HookedRakClientInterface::SetRouterInterface(void *routerInterface)
-{
-	pSAMP->getRakClientInterface()->SetRouterInterface(routerInterface);
-}
-
-void HookedRakClientInterface::RemoveRouterInterface(void *routerInterface)
-{
-	pSAMP->getRakClientInterface()->RemoveRouterInterface(routerInterface);
-}
-
-void HookedRakClientInterface::SetTimeoutTime(RakNetTime timeMS)
-{
-	pSAMP->getRakClientInterface()->SetTimeoutTime(timeMS);
-}
-
-bool HookedRakClientInterface::SetMTUSize(int size)
-{
-	return pSAMP->getRakClientInterface()->SetMTUSize(size);
-}
-
-int HookedRakClientInterface::GetMTUSize(void) const
-{
-	return pSAMP->getRakClientInterface()->GetMTUSize();
-}
-
-void HookedRakClientInterface::AllowConnectionResponseIPMigration(bool allow)
-{
-	pSAMP->getRakClientInterface()->AllowConnectionResponseIPMigration(allow);
-}
-
-void HookedRakClientInterface::AdvertiseSystem(const char *host, unsigned short remotePort, const char *data, int dataLength)
-{
-	pSAMP->getRakClientInterface()->AdvertiseSystem(host, remotePort, data, dataLength);
-}
-
-RakNetStatisticsStruct* const HookedRakClientInterface::GetStatistics(void)
-{
-	return pSAMP->getRakClientInterface()->GetStatistics();
-}
-
-void HookedRakClientInterface::ApplyNetworkSimulator(double maxSendBPS, unsigned short minExtraPing, unsigned short extraPingVariance)
-{
-	pSAMP->getRakClientInterface()->ApplyNetworkSimulator(maxSendBPS, minExtraPing, extraPingVariance);
-}
-
-bool HookedRakClientInterface::IsNetworkSimulatorActive(void)
-{
-	return pSAMP->getRakClientInterface()->IsNetworkSimulatorActive();
-}
-
-PlayerIndex HookedRakClientInterface::GetPlayerIndex(void)
-{
-	return pSAMP->getRakClientInterface()->GetPlayerIndex();
-}
-
-bool HookedRakClientInterface::RPC_(int* uniqueID, BitStream *bitStream, PacketPriority priority, PacketReliability reliability, char orderingChannel, bool shiftTimestamp, NetworkID networkID)
-{
-	return pSAMP->getRakClientInterface()->RPC_(uniqueID, bitStream, priority, reliability, orderingChannel, shiftTimestamp, networkID);
+	if (g_vt)
+		SwapSlots(false);
+	g_vt = nullptr;
 }

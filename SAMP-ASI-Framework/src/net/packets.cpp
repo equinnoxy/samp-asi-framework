@@ -28,3 +28,15 @@ bool OnReceivePacket(Packet* p)
 	}
 	return true;
 }
+
+// Outgoing packets. Return false to drop the packet; data may be edited in place.
+bool OnSendPacket(unsigned char *data, int length)
+{
+	return true;
+}
+
+// Outgoing RPCs. Return false to drop the RPC.
+bool OnSendRpc(int rpcId, BitStream *parameters)
+{
+	return true;
+}

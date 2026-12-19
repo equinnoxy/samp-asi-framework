@@ -23,7 +23,8 @@ public:
 
 	void restartGame();
 
-	class RakClientInterface *getRakClientInterface(void) { return g_RakClient; };
+	// Read live on every use: sampvoice, codsmp and others wrap this object, and may replace or delete their wrapper later.
+	class RakClientInterface *getRakClientInterface(void) { return g_SAMP ? (RakClientInterface *) g_SAMP->pRakClientInterface : nullptr; };
 
 	struct stSAMP *getInfo(void) { return g_SAMP; };
 
@@ -94,8 +95,6 @@ private:
 	struct stVehiclePool *g_Vehicles = nullptr;
 	struct stChatInfo *g_Chat = nullptr;
 	struct stInputInfo *g_Input = nullptr;
-	class RakClientInterface *g_RakClient = nullptr;
-	class HookedRakClientInterface *g_HookedRakClient = nullptr;
 };
 
 extern SAMPFramework *pSAMP;

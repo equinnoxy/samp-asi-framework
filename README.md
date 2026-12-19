@@ -58,9 +58,10 @@ SAMP-ASI-Framework/
     net/
       BitStream.*           RakNet BitStream
       RakClient.h           RakClient interface, packet/RPC enums
-      HookedRakClient.*     RakClient wrapper installed into SA:MP
+      HookedRakClient.*     RakClient hook (vtable inside samp.dll)
       packets.cpp           OnReceivePacket: your incoming packet handler
     render/
+      devicehook.h          vtable hook for Present/Reset, follows device proxies
       d3dhook.*             Present/Reset hook (pD3DHook): draw here
       d3drender.*           CD3DRender (boxes, primitives) and CD3DFont
     core/memory.*           WriteMemory, InjectJmp, FindAddress
@@ -73,7 +74,7 @@ SAMP-ASI-Framework/
 
 1. `DllMain` creates the `SAMPFramework` object (`pSAMP`) and starts an init thread. Nothing else runs inside `DllMain`.
 2. The init thread installs the Direct3D hooks (`pD3DHook->install()`), then polls `pSAMP->tryInit()` every 100 ms until `samp.dll` is loaded and has created its network game, chat, input and RakClient objects.
-3. `tryInit()` swaps SA:MP's RakClient pointer for `HookedRakClientInterface`. Every packet SA:MP receives then goes through `OnReceivePacket`.
+3. `tryInit()` hooks Send, RPC and Receive in the vtable of SA:MP's own RakClient inside `samp.dll`. Incoming packets go through `OnReceivePacket`, outgoing ones through `OnSendPacket` / `OnSendRpc` (`src/net/packets.cpp`).
 4. `pSAMP->isInited` becomes `true`. From then on the SA:MP API is usable.
 
 Put your own startup code at the end of `mainThread` in [`src/main.cpp`](SAMP-ASI-Framework/src/main.cpp), after the `tryInit()` loop.
@@ -183,9 +184,11 @@ DWORD found = FindAddress(GetModuleHandleA("samp.dll"), "\x8B\x0D", 2);   // byt
 - **Struct layouts outside the core are R1-only.** `stSAMP`, `stSAMPPools`, `stPlayerPool` and `stRemotePlayer` change with `SAMP_VERSION`. `stChatInfo` and `stInputInfo` are the same in all four versions. Everything else in `samp_structs.h` (local player, remote player data, vehicles, objects, textdraws, …) was mapped for 0.3.7-R1. Check SAMP-API before using those on another version.
 - **No DeathWindow offsets for 0.3.DL.** SAMP-API's DL file for it is a copy of the R5 one, so `SAMP_KILL_INFO_OFFSET` and `SAMP_FUNC_DEATHLIST_ADD` are left undefined for DL. Using them there is a compile error rather than a crash.
 - **Threads.** Draw from `Hooked_Present` and call SA:MP functions from the game thread (`Hooked_Present`, command callbacks, packet handler). The init thread is fine for one-off setup like `addClientCommand`, but avoid long-running loops in it that touch SA:MP state.
+- **Other RakNet mods (sampvoice, codsmp, RakHook).** Never write `CNetGame::pRakClientInterface`. Those mods each put their own wrapper there; another object in that field can get players kicked by an anti-cheat and can crash sampvoice, which deletes what it finds there. `HookedRakClient.cpp` hooks the vtable underneath all wrappers instead, so load order does not matter. Do not keep the pointer either: call `getRakClientInterface()` each time.
+- **Direct3D hook.** `render/devicehook.h` swaps the Present/Reset slots of the device's vtable; it does not patch d3d9 code. sampvoice replaces the device with its own proxy when the connection starts, so the device is checked regularly and every new vtable is hooked too. `pDevice` in `Hooked_Present` can therefore change during a session: do not keep resources for a device without checking it. The device address is for GTA SA 1.0 US.
 - **Never do work in `DllMain`.** Loading libraries or installing hooks under the loader lock can deadlock the game. Use the init thread.
 - **`BitStream` cannot be copied** (it would double free). Pass it by pointer or reference. A stream that wraps a packet (`BitStream(data, len, false)`) can be edited in place. If you write past its end, it switches to its own copy and the original packet is not changed.
-- **Unloading.** On `FreeLibrary` the framework restores SA:MP's RakClient and removes the D3D hooks. Unloading while the init thread is still waiting for `samp.dll` is not supported. A normal game exit needs nothing.
+- **Unloading.** On `FreeLibrary` the framework removes the RakClient and D3D hooks. Unloading while the init thread is still waiting for `samp.dll` is not supported. A normal game exit needs nothing.
 - **Drawing happens outside `BeginScene`/`EndScene`**, right before `Present`. All common drivers accept this, but the D3D9 specification does not guarantee it.
 - **Detours license.** `vendor/detours` is Microsoft Research **Detours Express 3.0** (Build 316). It was released under Microsoft's Detours Express license, which is more restrictive than this project's MIT license (it was aimed at non-commercial use). Read that license before you redistribute builds, or replace it with [Detours 4.x](https://github.com/microsoft/Detours) (MIT, same API).
 - **Servers and anti-cheats.** Many servers forbid client modifications. Use this framework responsibly and respect the rules of the servers you play on.
@@ -201,7 +204,22 @@ cl /nologo /EHsc /std:c++17 /MTd /D_DEBUG /D_CRT_SECURE_NO_WARNINGS /Isrc /I"%DX
 selftest.exe
 ```
 
-It prints `all checks passed`, or one `FAIL` line per broken check. In-game behavior (hooks, offsets, packets) still has to be tested on a real SA:MP client.
+`tests/rakclient_test.cpp` checks the RakClient hook against a real `samp.dll` (any version, the DLL is not run):
+
+```bat
+cl /nologo /EHsc /std:c++17 /MTd /RTC1 /D_CRT_SECURE_NO_WARNINGS /Isrc tests\rakclient_test.cpp ^
+   src\net\HookedRakClient.cpp src\net\BitStream.cpp /Fe:rakclient_test.exe
+rakclient_test.exe "C:\path\to\samp.dll"
+```
+
+`tests/devicehook_test.cpp` checks the Direct3D hook with a fake device and proxy:
+
+```bat
+cl /nologo /EHsc /std:c++17 /MTd /RTC1 /Isrc tests\devicehook_test.cpp /Fe:devicehook_test.exe
+devicehook_test.exe
+```
+
+All print `all checks passed`, or one `FAIL` line per broken check. In-game behavior (hooks, offsets, packets) still has to be tested on a real SA:MP client.
 
 ## Credits
 
