@@ -35,7 +35,7 @@ static void TestVersion(HMODULE samp)
 	CHECK(version != 0 && SampVersion() == version);
 	CHECK(SampVersionOf(GetModuleHandleA(nullptr)) == 0);
 	const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *) ((BYTE *) samp + ((const IMAGE_DOS_HEADER *) samp)->e_lfanew);
-	const DWORD pointers[] = { SAMP_INFO_OFFSET, SAMP_CHAT_INFO_OFFSET, SAMP_CHAT_INPUT_INFO_OFFSET, SAMP_D3DDEVICE_OFFSET };
+	const DWORD pointers[] = { SAMP_INFO_OFFSET, SAMP_CHAT_INFO_OFFSET, SAMP_CHAT_INPUT_INFO_OFFSET, SAMP_KILL_INFO_OFFSET, SAMP_D3DDEVICE_OFFSET };
 	for (DWORD offset : pointers)
 	{
 		DWORD address = (DWORD) samp + offset;
@@ -49,7 +49,7 @@ static void TestVersion(HMODULE samp)
 		}
 		CHECK(stores > 0);
 	}
-	const DWORD functions[] = { SAMP_FUNC_ADDTOCHATWND, SAMP_FUNC_ADDCLIENTCMD, SAMP_FUNC_RESTARTGAME };
+	const DWORD functions[] = { SAMP_FUNC_ADDTOCHATWND, SAMP_FUNC_ADDCLIENTCMD, SAMP_FUNC_DEATHLIST_ADD, SAMP_FUNC_RESTARTGAME };
 	for (DWORD function : functions)
 	{
 		const BYTE *f = (const BYTE *) samp + function;

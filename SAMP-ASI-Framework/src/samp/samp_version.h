@@ -40,7 +40,7 @@ inline int SampVersion()
 	return g_sampVersion;
 }
 
-// One number per client version, converts to the running client's. 0 = version unknown, or not known for that version.
+// One number per client version, converts to the running client's. 0 = version unknown.
 struct SampOffset
 {
 	DWORD r1, r3, r5, dl;
@@ -64,7 +64,7 @@ inline constexpr SampOffset SAMP_INFO_OFFSET                  { 0x21A0F8, 0x26E8
 inline constexpr SampOffset SAMP_CHAT_INFO_OFFSET             { 0x21A0E4, 0x26E8C8, 0x26EB80, 0x2ACA10 };	// CChat::RefChat
 inline constexpr SampOffset SAMP_CHAT_INPUT_INFO_OFFSET       { 0x21A0E8, 0x26E8CC, 0x26EB84, 0x2ACA14 };	// CInput::RefInputBox
 inline constexpr SampOffset SAMP_DIALOG_INFO_OFFSET           { 0x21A0B8, 0x26E898, 0x26EB50, 0x2AC9E0 };	// CDialog::RefDialog
-inline constexpr SampOffset SAMP_KILL_INFO_OFFSET             { 0x21A0EC, 0x26E8D0, 0x26EB88,        0 };	// CDeathWindow::RefDeathWindow (DL: not verified in SAMP-API)
+inline constexpr SampOffset SAMP_KILL_INFO_OFFSET             { 0x21A0EC, 0x26E8D0, 0x26EB88, 0x2ACA18 };	// CDeathWindow::RefDeathWindow (DL: from samp.dll, SAMP-API has the R5-1 one)
 inline constexpr SampOffset SAMP_SCOREBOARD_INFO_OFFSET       { 0x21A0B4, 0x26E894, 0x26EB4C, 0x2AC9DC };	// CScoreboard::RefScoreboard
 inline constexpr SampOffset SAMP_MISC_INFO_OFFSET             { 0x21A10C, 0x26E8F4, 0x26EBAC, 0x2ACA3C };	// CGame::RefGame
 inline constexpr SampOffset SAMP_CHAT_BUBBLE_INFO_OFFSET      { 0x21A0DC, 0x26E8C0, 0x26EB78, 0x2ACA08 };	// CChatBubble::RefChatBubble
@@ -108,8 +108,8 @@ inline constexpr SampOffset SAMP_FUNC_REQUEST_CLASS           { 0x0056A0, 0x0056
 inline constexpr SampOffset SAMP_FUNC_REQUEST_SPAWN           { 0x003EC0, 0x003ED0, 0x004060, 0x003F40 };	// CLocalPlayer::RequestSpawn
 inline constexpr SampOffset SAMP_FUNC_SPAWN                   { 0x003AD0, 0x003AD0, 0x003C20, 0x003B20 };	// CLocalPlayer::Spawn
 inline constexpr SampOffset SAMP_FUNC_GETPLAYERNAME           { 0x013CE0, 0x016F00, 0x0175C0, 0x0170D0 };	// CPlayerPool::GetName
-inline constexpr SampOffset SAMP_FUNC_DEATHLIST_ADD           { 0x066930, 0x069E60, 0x06A5D0,        0 };	// CDeathWindow::AddEntry (DL: not verified in SAMP-API)
+inline constexpr SampOffset SAMP_FUNC_DEATHLIST_ADD           { 0x066930, 0x069E60, 0x06A5D0, 0x06A010 };	// CDeathWindow::AddEntry (DL: same)
 
-// Fields in structs of samp_structs.h that are mapped for R1 only (checked in samp.dll R1, R5-1 and DL)
+// Fields in structs of samp_structs.h that are mapped for R1 only (checked in every samp.dll)
 inline constexpr SampOffset SAMP_LOCAL_PLAYER_PED             {      0x0,      0x0,    0x104,      0x0 };	// CLocalPlayer::m_pPed
 inline constexpr SampOffset SAMP_REMOTE_PLAYER_PED            {      0x0,      0x0,    0x1DD,      0x4 };	// CRemotePlayer::m_pPed (stRemotePlayer::pPlayerData + this)

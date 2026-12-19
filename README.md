@@ -16,10 +16,10 @@ It gives you, out of the box:
 | 0.3.7-R1    | `SAMP_037_R1`   | original target of the framework |
 | 0.3.7-R3-1  | `SAMP_037_R3_1` | offsets + versioned structs |
 | 0.3.7-R5-1  | `SAMP_037_R5_1` | offsets + versioned structs |
-| 0.3.DL-R1   | `SAMP_03DL_R1`  | offsets + versioned structs (no DeathWindow offsets, see below) |
+| 0.3.DL-R1   | `SAMP_03DL_R1`  | offsets + versioned structs |
 
 One build works on all of them. `SampVersion()` recognizes the client by the entry point of its `samp.dll`. On any other `samp.dll` nothing is installed.
-The offsets were checked in the `samp.dll` of R1, R5-1 and DL-R1. Those of R3-1 come from SAMP-API and are not checked.
+The offsets and versioned structs were checked in the real `samp.dll` of all four.
 
 ## Requirements
 
@@ -177,7 +177,6 @@ DWORD found = FindAddress(GetModuleHandleA("samp.dll"), "\x8B\x0D", 2);   // byt
 ## Things to watch out for
 
 - **Struct layouts outside the core are R1-only.** `stSAMP`, `stSAMPPools`, `stPlayerPool` and `stRemotePlayer` differ per version, so their fields look up the offset of the running client (`SAMP_FIELD`, `SAMP_ARRAY`). You read and write them as usual, but `sizeof`, `offsetof` and `&` do not work on them. `stChatInfo` and `stInputInfo` are the same in all four versions. Everything else in `samp_structs.h` (local player, remote player data, vehicles, objects, textdraws, …) was mapped for 0.3.7-R1. Check SAMP-API before using those on another version, and add a `SampOffset` when it differs, like `SAMP_LOCAL_PLAYER_PED` and `SAMP_REMOTE_PLAYER_PED`.
-- **No DeathWindow offsets for 0.3.DL.** SAMP-API's DL file for it is a copy of the R5 one, so `SAMP_KILL_INFO_OFFSET` and `SAMP_FUNC_DEATHLIST_ADD` are 0 for DL. Check for 0 before using them.
 - **Threads.** Draw from `Hooked_Present` and call SA:MP functions from the game thread (`Hooked_Present`, command callbacks, packet handler). The init thread is fine for one-off setup like `addClientCommand`, but avoid long-running loops in it that touch SA:MP state.
 - **Other RakNet mods (sampvoice, codsmp, RakHook).** Never write `CNetGame::pRakClientInterface`. Those mods each put their own wrapper there; another object in that field can get players kicked by an anti-cheat and can crash sampvoice, which deletes what it finds there. `HookedRakClient.cpp` hooks the vtable underneath all wrappers instead, so load order does not matter. Do not keep the pointer either: call `getRakClientInterface()` each time.
 - **Direct3D hook.** `render/devicehook.h` swaps the Present/Reset slots of the device's vtable; it does not patch d3d9 code. sampvoice replaces the device with its own proxy when the connection starts, so the device is checked regularly and every new vtable is hooked too. `pDevice` in `Hooked_Present` can therefore change during a session: do not keep resources for a device without checking it. The device address is for GTA SA 1.0 US.
