@@ -1,6 +1,6 @@
-# Build output of the "Main" configuration ($(SolutionDir)Main\ and SAMP-ASI-Framework\Main\)
-Main/
-SAMP-ASI-Framework/Main/
+# Build output and intermediates of the .asi
+/asi/
+/asi-src/obj/
 [Dd]ebug/
 [Rr]elease/
 
@@ -15,8 +15,8 @@ SAMP-ASI-Framework/Main/
 *.tlog
 *.asi
 
-# tests/selftest.cpp built with cl from SAMP-ASI-Framework\
-SAMP-ASI-Framework/selftest.exe
+# tests/selftest.cpp built with cl from asi-src\
+asi-src/selftest.exe
 
 # Visual Studio
 .vs/

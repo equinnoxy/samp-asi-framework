@@ -2,7 +2,7 @@
 	Runtime self-test for the parts of the framework that can run outside the game:
 	BitStream ownership, hex colors, memory helpers and the D3D9 renderer (real HAL device).
 
-	Build and run from SAMP-ASI-Framework\ in an x86 Developer Command Prompt:
+	Build and run from asi-src\ in an x86 Developer Command Prompt:
 	  cl /nologo /EHsc /std:c++17 /MTd /D_DEBUG /D_CRT_SECURE_NO_WARNINGS /Isrc /I"%DXSDK_DIR%Include" ^
 	     tests\selftest.cpp src\net\BitStream.cpp src\core\memory.cpp src\render\d3drender.cpp ^
 	     /Fe:selftest.exe /link /LIBPATH:"%DXSDK_DIR%Lib\x86" d3d9.lib d3dx9.lib psapi.lib user32.lib gdi32.lib

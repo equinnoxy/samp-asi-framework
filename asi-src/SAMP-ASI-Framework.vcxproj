@@ -23,6 +23,8 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
     <TargetExt>.asi</TargetExt>
+    <OutDir>$(ProjectDir)..\asi\</OutDir>
+    <IntDir>$(ProjectDir)obj\</IntDir>
     <!-- DirectX SDK (June 2010) after the Windows SDK so its old d3d9 headers do not win -->
     <IncludePath>$(IncludePath);$(DXSDK_DIR)Include</IncludePath>
     <LibraryPath>$(LibraryPath);$(DXSDK_DIR)Lib\x86</LibraryPath>

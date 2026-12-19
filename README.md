@@ -35,14 +35,15 @@ The offsets and versioned structs were checked in the real `samp.dll` of all fou
    ```bat
    msbuild SAMP-ASI-Framework.sln /p:Configuration=Main /p:Platform=Win32
    ```
-2. The plugin is written to `Main\SAMP-ASI-Framework.asi`. Copy it into your GTA: San Andreas folder next to the ASI loader.
+2. The plugin is written to `asi\SAMP-ASI-Framework.asi`. Copy it into your GTA: San Andreas folder next to the ASI loader.
 
 It is a 32-bit (`Win32`) build only, because SA:MP is a 32-bit process.
 
 ## Project layout
 
 ```
-SAMP-ASI-Framework/
+asi/                        build output (not in git)
+asi-src/                    source of the .asi
   SAMP-ASI-Framework.vcxproj
   src/
     main.cpp / main.h       DllMain and the init thread; main.h includes every module
@@ -72,7 +73,7 @@ SAMP-ASI-Framework/
 3. `tryInit()` hooks Send, RPC and Receive in the vtable of SA:MP's own RakClient inside `samp.dll`. Incoming packets go through `OnReceivePacket`, outgoing ones through `OnSendPacket` / `OnSendRpc` (`src/net/packets.cpp`).
 4. `pSAMP->isInited` becomes `true`. From then on the SA:MP API is usable.
 
-Put your own startup code at the end of `mainThread` in [`src/main.cpp`](SAMP-ASI-Framework/src/main.cpp), after the `tryInit()` loop.
+Put your own startup code at the end of `mainThread` in [`src/main.cpp`](asi-src/src/main.cpp), after the `tryInit()` loop.
 
 ## Usage
 
@@ -92,7 +93,7 @@ pSAMP->addClientCommand("hello", CmdHello);   // typing /hello runs CmdHello
 
 ### Drawing
 
-Add your drawing to `Hooked_Present` in [`src/render/d3dhook.cpp`](SAMP-ASI-Framework/src/render/d3dhook.cpp), before it calls the original `Present`:
+Add your drawing to `Hooked_Present` in [`src/render/d3dhook.cpp`](asi-src/src/render/d3dhook.cpp), before it calls the original `Present`:
 
 ```cpp
 if (pD3DHook->bD3DRenderInit)
@@ -125,7 +126,7 @@ if (pSAMP->isInited)
 
 ### Incoming packets
 
-Edit `OnReceivePacket` in [`src/net/packets.cpp`](SAMP-ASI-Framework/src/net/packets.cpp). Return `false` to drop a packet (SA:MP never sees it):
+Edit `OnReceivePacket` in [`src/net/packets.cpp`](asi-src/src/net/packets.cpp). Return `false` to drop a packet (SA:MP never sees it):
 
 ```cpp
 if (p->data[0] == PACKET_ID_CUSTOM)
@@ -155,7 +156,7 @@ Other helpers on `pSAMP`: `dialogResp`, `requestClass`, `sendPic` (pickup), `sen
 
 ### Raw offsets
 
-[`samp_version.h`](SAMP-ASI-Framework/src/samp/samp_version.h) has, for every version, pointers to SA:MP's global objects (`SAMP_*_OFFSET`) and function addresses (`SAMP_FUNC_*`), all relative to `samp.dll`. Each one turns into the number for the running client:
+[`samp_version.h`](asi-src/src/samp/samp_version.h) has, for every version, pointers to SA:MP's global objects (`SAMP_*_OFFSET`) and function addresses (`SAMP_FUNC_*`), all relative to `samp.dll`. Each one turns into the number for the running client:
 
 ```cpp
 DWORD samp = (DWORD) GetModuleHandleA("samp.dll");
@@ -189,7 +190,7 @@ DWORD found = FindAddress(GetModuleHandleA("samp.dll"), "\x8B\x0D", 2);   // byt
 
 ## Testing
 
-`tests/selftest.cpp` runs the parts that work outside the game: BitStream memory ownership (leak checks through the CRT debug heap), color parsing, the memory helpers (it patches and executes real code), and the renderer on a real Direct3D 9 device (resets, device switches, reference counts). From `SAMP-ASI-Framework\` in an *x86 Native Tools Command Prompt*:
+`tests/selftest.cpp` runs the parts that work outside the game: BitStream memory ownership (leak checks through the CRT debug heap), color parsing, the memory helpers (it patches and executes real code), and the renderer on a real Direct3D 9 device (resets, device switches, reference counts). From `asi-src\` in an *x86 Native Tools Command Prompt*:
 
 ```bat
 cl /nologo /EHsc /std:c++17 /MTd /D_DEBUG /D_CRT_SECURE_NO_WARNINGS /Isrc /I"%DXSDK_DIR%Include" ^
